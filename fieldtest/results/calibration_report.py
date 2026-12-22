@@ -30,6 +30,20 @@ def format_calibration(data: dict) -> str:
             f"| {member['judge']} | {member['fingerprint']} | "
             f"{member['calls']} | {member['errors']} |"
         )
+    # Keys absent from calibrations written before 0.4.0.
+    notes = []
+    for member in data["panel"]:
+        if member.get("unsupported"):
+            notes.append(
+                f"⚠ {member['judge']} is not pinned — ignored by provider: "
+                + ", ".join(member["unsupported"])
+            )
+        served = member.get("served") or []
+        if served and served != [member["model"]]:
+            notes.append(f"{member['judge']} answered as: {', '.join(served)}")
+    if notes:
+        lines.append("")
+        lines.extend(notes)
     lines.append("")
 
     # --- Ranked disagreement ------------------------------------------------

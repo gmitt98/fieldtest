@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0
+
+fieldtest cannot stop a judge from changing. This release makes it say so in
+more of the cases it can see. Existing configs and baselines keep working.
+
+**The model that answered is recorded.** A provider can keep a name and change
+what is behind it: Google answers `gemini-3.7-flash` with 3.8. fieldtest
+recorded only the name you asked for. `judge.served` in `-data.json` now holds
+the name each reply came back with, and two runs that recorded different ones
+are not compared automatically. It is not part of the fingerprint, because no
+earlier run has it and hashing it would have cost everyone their baseline.
+
+**`judge_require_pinned: true` stops an unpinned run.** If the provider refuses
+`temperature` or `judge_seed`, the run stops at the first refusal with exit code
+1 and writes no results. The default is unchanged: drop it, finish, and say so.
+`calibrate` ignores the setting.
+
+**`judge_max_tokens` sets the judge's output cap.** It was fixed at 2048, and
+thinking counts against it. A verdict lost to the cap is now an error that
+names the setting, on every provider.
+Changing the value changes the fingerprint.
+
+**An eval that changes type is no longer compared.** Rewriting an `llm` eval as
+a `rule` under the same id compared a judge's verdict with a regex's, and
+printed the difference as movement. It is now left out of the delta and named
+in `delta.type_changed`, the reports and `diff`. Deferred since 0.3.0.
+
+**`calibrate` says what each judge did.** The panel report names the parameters
+each judge dropped and the model that answered, and its fingerprints include
+dropped parameters. Panel judges run in parallel and shared one record, so this
+could not be told apart before.
+
+**Also fixed.** A run stopped by an error no longer pays for the judge calls
+still in its queue. A judge whose JSON happens to contain an `unsupported` key
+can no longer mark itself as unpinned.
+
 ## 0.3.2
 
 **The default judge is pinned again.** anthropic 2.x sends API version
@@ -568,7 +604,7 @@ tracking" about a run whose judge it had recorded minutes earlier and that
 - Default judge is `claude-haiku-4-5`; all bundled model ids updated
 - `fieldtest validate` reports label coverage and projects judge calls before you spend them
 - `fieldtest score` refuses a set that resolves to no fixtures
-- Test suite: 130 → 875, in three tiers (`unit`, `integration`, opt-in `live`),
+- Test suite: 130 → 896, in three tiers (`unit`, `integration`, opt-in `live`),
   plus `scripts/verify_tiers.py`, which reintroduces five defects that shipped
   and checks each is still caught
 - Known, deferred to 0.3.1: `fieldtest clean` does not prune `-calibration.json`

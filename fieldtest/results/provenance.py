@@ -15,13 +15,15 @@ import json
 from typing import Optional
 
 from fieldtest.config import Config
+from fieldtest.judges.observed import JudgeObservations
+from fieldtest.providers.base import DEFAULT_MAX_TOKENS
 
 FINGERPRINT_LENGTH = 8
 
 
 def build_judge_block(
     config: Config,
-    unsupported: Optional[list[str]] = None,
+    observed: Optional[JudgeObservations] = None,
 ) -> dict:
     """
     The judge configuration for a run: defaults, per-eval overrides, fingerprint.
@@ -30,10 +32,10 @@ def build_judge_block(
     and serializes as {} rather than being omitted, so consumers can index it
     unconditionally.
 
-    `unsupported` is what the provider refused during the run. The rest of the
-    block is what was asked for, and the two differ: a judge that dropped
-    temperature still recorded 0.0, so a pinned run and an unpinned one hashed
-    identically and were compared as one instrument.
+    `observed` is what the providers did during the run. The rest of the block
+    is what was asked for, and the two differ: a judge that dropped temperature
+    still recorded 0.0, and one a provider quietly replaced still recorded the
+    old name.
     """
     # report.py already declines to name a judge for a rules-only project,
     # for the reason stated there: it would describe an instrument that never
@@ -97,8 +99,15 @@ def build_judge_block(
     }
     if endpoints:
         judge["endpoints"] = endpoints
-    if unsupported:
-        judge["unsupported"] = sorted(unsupported)
+    # Present only when changed from the default, so every existing config keeps
+    # the fingerprint it had.
+    if config.defaults.judge_max_tokens != DEFAULT_MAX_TOKENS:
+        judge["max_tokens"] = config.defaults.judge_max_tokens
+    if observed is not None:
+        if observed.unsupported:
+            judge["unsupported"] = observed.unsupported
+        if observed.served:
+            judge["served"] = observed.served
     judge["fingerprint"] = judge_fingerprint(judge)
     return judge
 
@@ -130,8 +139,48 @@ def judge_fingerprint(judge: dict) -> str:
     unsupported = judge.get("unsupported")
     if unsupported:
         payload["unsupported"] = unsupported
+    if judge.get("max_tokens") is not None:
+        payload["max_tokens"] = judge["max_tokens"]
+    # `served` is deliberately not here. No run before 0.4.0 recorded it, so
+    # hashing it would cost every user their baseline on upgrade to report a
+    # change nobody can confirm. same_judge() compares it instead, and only
+    # when both runs know the answer.
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()[:FINGERPRINT_LENGTH]
+
+
+def _served_changes(current: dict, baseline: dict) -> list[tuple[str, list, list]]:
+    """(asked for, baseline answered by, current answered by) where the two differ."""
+    cur, base = current.get("served") or {}, baseline.get("served") or {}
+    return [
+        (asked, base[asked], cur[asked])
+        for asked in sorted(set(cur) & set(base))
+        if sorted(cur[asked]) != sorted(base[asked])
+    ]
+
+
+def answering_model_unknown(current: dict, baseline: dict) -> bool:
+    """
+    Whether `baseline` cannot say which model answered a request `current` made.
+    False for a run that consulted no judge: it has no answer to be missing.
+    """
+    if baseline.get("judged") is False:
+        return False
+    return bool(set(current.get("served") or {}) - set(baseline.get("served") or {}))
+
+
+def same_judge(current: dict, baseline: dict) -> bool:
+    """
+    Whether two runs used the same instrument, as far as both can say.
+
+    The fingerprint covers what was configured and what was refused. A provider
+    can also answer an unchanged request with a different model — Google routes
+    gemini-3.7-flash to 3.8 — which only the replies show.
+    """
+    return (
+        current.get("fingerprint") == baseline.get("fingerprint")
+        and not _served_changes(current, baseline)
+    )
 
 
 def describe_judge_change(current: Optional[dict], baseline: Optional[dict]) -> Optional[str]:
@@ -141,7 +190,7 @@ def describe_judge_change(current: Optional[dict], baseline: Optional[dict]) -> 
     """
     if not current or not baseline:
         return None
-    if current.get("fingerprint") == baseline.get("fingerprint"):
+    if same_judge(current, baseline):
         return None
 
     # A run that consulted no judge has no provider, model or temperature, and
@@ -197,6 +246,17 @@ def describe_judge_change(current: Optional[dict], baseline: Optional[dict]) -> 
             f"judge parameters ignored by provider: "
             f"{', '.join(base_un) or 'none recorded'} → "
             f"{', '.join(cur_un) or 'none recorded'}"
+        )
+
+    cur_mt = current.get("max_tokens", DEFAULT_MAX_TOKENS)
+    base_mt = baseline.get("max_tokens", DEFAULT_MAX_TOKENS)
+    if cur_mt != base_mt:
+        changes.append(f"max_tokens: {base_mt} → {cur_mt}")
+
+    for asked, was, now in _served_changes(current, baseline):
+        changes.append(
+            f"the provider answered {asked} with {', '.join(was)} then, "
+            f"{', '.join(now)} now"
         )
 
     if not changes:

@@ -679,11 +679,7 @@ def test_unsupported_params_surface_once_in_report():
     not one per row. The record is per run, not per ResultRow.
     """
     from fieldtest.config import Config, Defaults, Eval, SystemConfig
-    from fieldtest.judges.llm import (
-        call_judge_llm,
-        get_unsupported_params,
-        reset_unsupported_params,
-    )
+    from fieldtest.judges.llm import call_judge_llm
     from fieldtest.results.report import format_report
 
     config = Config(
@@ -702,20 +698,19 @@ def test_unsupported_params_surface_once_in_report():
         "answer": "Pass", "reasoning": "ok", "unsupported": ["seed"],
     }
 
-    reset_unsupported_params()
     with patch("fieldtest.judges.llm.get_provider_adapter", return_value=fake_adapter):
         first  = call_judge_llm("prompt one", ev, config)
         second = call_judge_llm("prompt two", ev, config)
 
     # Collected once, deduped, and stripped from the response the judge sees.
-    assert get_unsupported_params() == ["seed (anthropic)"]
+    assert config.observed.unsupported == ["seed (anthropic)"]
     assert "unsupported" not in first
     assert "unsupported" not in second
 
     report = format_report(
         rows=[], summary={}, delta={}, config=config,
         run_id="test-run", set_name="full",
-        unsupported_params=get_unsupported_params(),
+        judge={"unsupported": config.observed.unsupported},
     )
     assert report.count("judge parameters ignored by provider") == 1
     assert "seed (anthropic)" in report
@@ -750,7 +745,7 @@ def test_report_omits_unsupported_line_when_nothing_dropped():
     report = format_report(
         rows=[], summary={}, delta={}, config=_llm_judge_config(),
         run_id="test-run", set_name="full",
-        unsupported_params=[],
+        judge={},
     )
     assert "judge parameters ignored" not in report
     assert "temperature: 0.0" in report
@@ -2230,7 +2225,8 @@ def test_anthropic_judge_keeps_temperature_whichever_sdk_is_installed(monkeypatc
         server.shutdown()
         server.server_close()
 
-    assert result == {"answer": "Pass", "reasoning": "ok"}, result
+    assert result == {"answer": "Pass", "reasoning": "ok",
+                      "served_model": "claude-haiku-4-5"}, result
     assert seen == [("2023-06-01", 0.0)], seen
 
 
@@ -2270,9 +2266,42 @@ def test_anthropic_verdict_is_read_past_a_thinking_block(monkeypatch):
     result = _anthropic_reply(monkeypatch, [
         THINKING, {"type": "text", "text": '{"answer": "Pass", "reasoning": "ok"}'},
     ], "end_turn")
-    assert result == {"answer": "Pass", "reasoning": "ok"}
+    assert result == {"answer": "Pass", "reasoning": "ok",
+                      "served_model": "claude-haiku-5-5"}
 
 
 def test_anthropic_reply_with_only_thinking_names_the_stop_reason(monkeypatch):
     result = _anthropic_reply(monkeypatch, [THINKING], "max_tokens")
     assert "no text" in result["error"] and "max_tokens" in result["error"]
+    assert "judge_max_tokens" in result["error"], "the error should name the fix"
+
+
+@pytest.mark.parametrize("reason", ["max_tokens", "length", "MAX_TOKENS"])
+def test_a_verdict_cut_off_by_the_cap_names_the_setting(reason):
+    from fieldtest.providers.base import JudgeGenerationConfig, read_judge_reply
+
+    reply = read_judge_reply('{"answer": "Pa', gen=JudgeGenerationConfig(max_tokens=64),
+                             stop_reason=reason, unsupported=[], served_model=None)
+    assert "64-token cap" in reply["error"] and "judge_max_tokens" in reply["error"]
+
+
+def test_a_malformed_verdict_that_was_not_cut_off_does_not_blame_the_cap():
+    from fieldtest.providers.base import JudgeGenerationConfig, read_judge_reply
+
+    reply = read_judge_reply("no json here", gen=JudgeGenerationConfig(),
+                             stop_reason="end_turn", unsupported=[], served_model=None)
+    assert "non-JSON" in reply["error"] and "cap" not in reply["error"]
+
+
+def test_a_judge_cannot_speak_for_the_adapter():
+    """
+    The verdict is model output, and may quote an output written to be quoted.
+    These keys decide whether runs compare and whether a gated run stops.
+    """
+    from fieldtest.providers.base import JudgeGenerationConfig, read_judge_reply
+
+    reply = read_judge_reply(
+        '{"answer": "Pass", "unsupported": ["temperature"], "served_model": "fake"}',
+        gen=JudgeGenerationConfig(), stop_reason="stop", unsupported=[],
+        served_model="real-model")
+    assert reply == {"answer": "Pass", "served_model": "real-model"}

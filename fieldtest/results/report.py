@@ -186,7 +186,7 @@ def format_report(
     set_name: str,
     partial: bool = False,
     partial_details: Optional[list[str]] = None,
-    unsupported_params: Optional[list[str]] = None,
+    judge: Optional[dict] = None,
 ) -> str:
     """
     Build the full markdown report as a string.
@@ -256,10 +256,19 @@ def format_report(
             f"temperature: {config.defaults.judge_temperature}"
             + (f" | seed: {config.defaults.judge_seed}" if config.defaults.judge_seed is not None else "")
         )
-    if unsupported_params:
+    judge = judge or {}
+    for asked, names in (judge.get("served") or {}).items():
+        if len(names) > 1:
+            lines.append(
+                f"⚠ {asked} was answered by more than one model during this run "
+                f"({', '.join(names)}) — these rates mix judges."
+            )
+        elif names[0] != asked.split("/", 1)[1]:
+            lines.append(f"{asked} answered as: {names[0]}")
+    if judge.get("unsupported"):
         lines.append(
             "⚠ judge parameters ignored by provider: "
-            + ", ".join(unsupported_params)
+            + ", ".join(judge["unsupported"])
         )
 
     # Deltas against a baseline written before judge tracking are still shown —
@@ -271,6 +280,14 @@ def format_report(
             f"⚠ {len(changed)} eval(s) scored a different number of outputs than "
             f"the baseline ({shown}) — the deltas include a change of population, "
             f"not only a change in the system"
+        )
+
+    if delta.get("baseline_run_id") and delta.get("type_changed"):
+        from fieldtest.results.aggregator import describe_type_changes
+        lines.append(
+            f"⚠ not compared, eval type changed: "
+            f"{describe_type_changes(delta['type_changed'])} — a judge and a "
+            f"deterministic check are different instruments, so 'vs prior' reads '—'."
         )
 
     if not delta.get("baseline_run_id") and delta.get("no_baseline_reason"):

@@ -13,7 +13,8 @@ import yaml
 from pydantic import ConfigDict, BaseModel, Field, PrivateAttr, ValidationError, field_validator, model_validator
 
 from fieldtest.errors import ConfigError
-from fieldtest.providers.base import RetryPolicy
+from fieldtest.judges.observed import JudgeObservations
+from fieldtest.providers.base import DEFAULT_MAX_TOKENS, RetryPolicy
 from fieldtest.providers.settings import (
     BUILTIN_PROVIDERS,
     VALID_PROVIDERS,
@@ -195,6 +196,16 @@ class Defaults(BaseModel):
     judge_temperature: float = 0.0
     judge_seed:        Optional[int] = None
 
+    # Output cap per judge call. Thinking counts against it, so a judge that
+    # thinks at length can use it all before writing a verdict; that call is an
+    # error and leaves the sample.
+    judge_max_tokens: int = DEFAULT_MAX_TOKENS
+
+    # Stop the run when the provider refuses temperature or seed, instead of
+    # dropping it and saying so. For CI that gates on these rates: a warning in
+    # a report nobody opens is not a gate.
+    judge_require_pinned: bool = False
+
     # Transient-failure policy for judge calls. A fast local demo and a nightly
     # CI run want different patience, so this is configurable rather than fixed.
     judge_retry: RetryPolicy = RetryPolicy()
@@ -247,6 +258,26 @@ class Defaults(BaseModel):
                     f"crashes the run at the first retry."
                 )
         return v
+
+    @field_validator("judge_max_tokens")
+    @classmethod
+    def judge_max_tokens_must_be_positive(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(f"defaults.judge_max_tokens must be at least 1, got {v}.")
+        return v
+
+    @model_validator(mode="after")
+    def require_pinned_needs_something_to_pin(self) -> "Defaults":
+        # A sampling judge with no seed is unpinned by request. Accepting the
+        # pair would let a gate named "require pinned" pass on one.
+        if (self.judge_require_pinned and self.judge_temperature > 0
+                and self.judge_seed is None):
+            raise ValueError(
+                f"defaults.judge_require_pinned is true, but judge_temperature "
+                f"is {self.judge_temperature} with no judge_seed, so the judge "
+                f"samples freely. Set judge_temperature: 0.0, or give a judge_seed."
+            )
+        return self
 
     @field_validator("confidence_level")
     @classmethod
@@ -333,6 +364,14 @@ class Config(BaseModel):
     # thing stopping them. Read it through config_identity(), never directly —
     # a Config built in a test has never been loaded from anywhere.
     _source_name: Optional[str] = PrivateAttr(default=None)
+
+    # What the providers did during a run. score() gives each run its own; see
+    # JudgeObservations for why this is not a module global.
+    _observed: JudgeObservations = PrivateAttr(default_factory=JudgeObservations)
+
+    @property
+    def observed(self) -> JudgeObservations:
+        return self._observed
 
     schema_version: Literal[1, 2]
     system:         SystemConfig
@@ -461,6 +500,8 @@ _WHERE_KEYS_BELONG = {
     "judge_temperature": "defaults",
     "judge_seed":       "defaults",
     "judge_retry":      "defaults",
+    "judge_max_tokens": "defaults",
+    "judge_require_pinned": "defaults",
     "confidence_level": "defaults",
     "evals":            "use_cases[]",
     "fixtures":         "use_cases[]",

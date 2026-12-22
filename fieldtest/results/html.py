@@ -138,6 +138,9 @@ def _build_html(run_data: dict, config) -> str:
             bits.append(f"judged {judge_runs}× each")
         if judge.get("fingerprint"):
             bits.append(judge["fingerprint"])
+        for asked, names in (judge.get("served") or {}).items():
+            if names != [asked.split("/", 1)[1]]:
+                bits.append(f"{asked} answered as {' and '.join(names)}")
         if judge.get("unsupported"):
             bits.append("ignored by provider: " + ", ".join(judge["unsupported"]))
         judge_meta = (
@@ -835,6 +838,13 @@ def _build_delta_html(delta: dict, scored_eval_ids: set | None = None,
             f"baseline ({', '.join(changed[:4])}), so the deltas include a change "
             f"of population, not only a change in the system."
         )
+    if delta.get("type_changed"):
+        from fieldtest.results.aggregator import describe_type_changes
+        caveats.append(
+            "Not compared, eval type changed: "
+            + _esc_py(describe_type_changes(delta["type_changed"]))
+            + ". A judge and a deterministic check are different instruments."
+        )
     caveat_html = "".join(f'<p class="delta-caveat">⚠ {c}</p>' for c in caveats)
 
     if not baseline_id:
@@ -896,7 +906,8 @@ def _build_delta_html(delta: dict, scored_eval_ids: set | None = None,
             f'<tr><td>{_esc_py(eid)}</td><td class="no-change">↔</td><td>—</td><td>—</td></tr>'
         )
 
-    if not rows_html:
+    # An empty table still has to appear when there is something to explain.
+    if not rows_html and not delta.get("type_changed"):
         return ""
 
     return f"""
