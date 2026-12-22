@@ -30,6 +30,12 @@ class JudgeError(FieldtestError):
     pass
 
 
+class JudgeNotPinnedError(FieldtestError):
+    """The provider refused a judge setting and defaults.judge_require_pinned is set.
+    Raised on the first refusal, before results are written. Always exit 1."""
+    pass
+
+
 class ProviderError(FieldtestError):
     """Unknown or misconfigured provider.
     Raised at startup if provider not recognised. Always exit 1."""

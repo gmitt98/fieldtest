@@ -587,8 +587,25 @@ def _intervals_overlap(current_ci, baseline_ci) -> bool:
     return current_ci[0] <= baseline_ci[1] and baseline_ci[0] <= current_ci[1]
 
 
+def eval_types(rows: list) -> dict[tuple[str, str], str]:
+    """
+    (use case, eval id) → eval type, from ResultRows or the dicts -data.json holds.
+
+    Read from rows because every result file ever written has them. The first
+    attempt at this check read the summary, which carries no type, and so marked
+    every eval of every older baseline as changed.
+    """
+    out: dict[tuple[str, str], str] = {}
+    for r in rows or []:
+        row = r if isinstance(r, dict) else r.model_dump()
+        if row.get("type"):
+            out[(row.get("use_case"), row.get("eval_id"))] = row["type"]
+    return out
+
+
 def build_delta(current: dict, baseline_path: Optional[Path],
-                config_id: Optional[str] = None) -> dict:
+                config_id: Optional[str] = None,
+                current_types: Optional[dict] = None) -> dict:
     """
     Compare current summary to baseline.
 
@@ -605,6 +622,9 @@ def build_delta(current: dict, baseline_path: Optional[Path],
     - binary evals: compare failure_rate. Scored: compare mean.
     - |current - previous| < 0.001 → "unchanged".
     - up → "increased", down → "decreased". No "better"/"worse".
+    - an eval whose type changed is listed in "type_changed" and compared to
+      nothing: a judge's verdict and a rule's are two instruments, and the
+      difference between them is not a movement in the system.
     """
     # Every key present on every path. A consumer that reads .delta.baseline_pre_judge
     # must not get one shape on a run with a baseline and another on a run without,
@@ -624,6 +644,7 @@ def build_delta(current: dict, baseline_path: Optional[Path],
         "baseline_error_share": 0.0,
         "baseline_fixture_count": None,
         "sample_changed": [],
+        "type_changed": [],
     }
 
     if baseline_path is None or not baseline_path.exists():
@@ -707,6 +728,8 @@ def build_delta(current: dict, baseline_path: Optional[Path],
     decreased: list[dict] = []
     unchanged: list[str]  = []
     unchanged_keys: list = []
+    type_changed: list[dict] = []
+    baseline_types = eval_types(baseline_data.get("rows"))
 
     for uc_id, tags in current.items():
         prev_tags = baseline_summary.get(uc_id, {})
@@ -716,6 +739,15 @@ def build_delta(current: dict, baseline_path: Optional[Path],
                 prev_stats = prev_evals.get(eval_id)
                 if prev_stats is None:
                     continue  # new eval — not in baseline
+
+                was = baseline_types.get((uc_id, eval_id))
+                now = (current_types or {}).get((uc_id, eval_id))
+                if was and now and was != now:
+                    type_changed.append({
+                        "use_case": uc_id, "eval_id": eval_id,
+                        "previous": was, "current": now,
+                    })
+                    continue
 
                 cur_n, prev_n = stats.get("total_runs"), prev_stats.get("total_runs")
                 if cur_n and prev_n and cur_n != prev_n:
@@ -786,7 +818,15 @@ def build_delta(current: dict, baseline_path: Optional[Path],
         "baseline_error_share": round(baseline_error_share, 4),
         "baseline_fixture_count": baseline_fixture_count,
         "sample_changed": sorted(set(sample_changed)),
+        "type_changed": type_changed,
     }
+
+
+def describe_type_changes(type_changed: list) -> str:
+    """'tone (llm → rule), …' — one wording for all three places that print it."""
+    return ", ".join(
+        f"{c['eval_id']} ({c['previous']} → {c['current']})" for c in type_changed
+    )
 
 
 def run_id_from_path(path: Path) -> str:
@@ -948,6 +988,11 @@ def find_baseline_with_reason(
         return None, None
 
     reason: Optional[str] = None
+    # Set once a newer run shows the provider has swapped a model. From there an
+    # older run that did not record its model is no longer merely unknown: it is
+    # most likely the judge that was replaced, and accepting it compared across
+    # the swap this check had just found, without a word.
+    swap_seen = False
 
     def note(text: str) -> None:
         nonlocal reason
@@ -996,10 +1041,18 @@ def find_baseline_with_reason(
         # every rule eval beside it and said "the judge changed since the last
         # run" about a run that never had one.
         if judge is not None:
+            from fieldtest.results.provenance import (
+                answering_model_unknown,
+                describe_judge_change,
+                same_judge,
+            )
+
             candidate_judge = data.get("judge") or {}
+            if swap_seen and answering_model_unknown(judge, candidate_judge):
+                continue
             if (candidate_judge
                     and candidate_judge.get("judged") is not False
-                    and candidate_judge.get("fingerprint") != judge.get("fingerprint")):
+                    and not same_judge(judge, candidate_judge)):
                 # Derived, not asserted. This said "the judge changed since the
                 # last run (was {provider} {model})" from a hash inequality it
                 # never looked into — so when only the recorded shape moved and
@@ -1007,8 +1060,8 @@ def find_baseline_with_reason(
                 # one. describe_judge_change already names what differs, and
                 # score and diff both route through it, so deriving here means
                 # the three surfaces cannot disagree about what changed.
-                from fieldtest.results.provenance import describe_judge_change
-
+                if candidate_judge.get("fingerprint") == judge.get("fingerprint"):
+                    swap_seen = True      # same request, different model answered
                 what = describe_judge_change(judge, candidate_judge)
                 # The tail says "configuration", not "a different judge": for a
                 # difference that is only in how the block is recorded, the

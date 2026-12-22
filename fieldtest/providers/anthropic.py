@@ -6,16 +6,15 @@ Reads ANTHROPIC_API_KEY from env.
 """
 from __future__ import annotations
 
-import json
 import os
 
 from fieldtest.providers.base import (
     JudgeGenerationConfig,
     ProviderAdapter,
     RetryPolicy,
-    _parse_last_json_object,
     call_dropping_unsupported,
     make_is_retryable,
+    read_judge_reply,
     with_retry,
 )
 
@@ -98,27 +97,14 @@ class AnthropicAdapter(ProviderAdapter):
             )
             # Not content[0]: a model that thinks by default puts a thinking
             # block first, and that block has no text attribute.
-            content = "\n".join(
+            text = "\n".join(
                 block.text for block in message.content
                 if isinstance(getattr(block, "text", None), str)
-            ).strip()
-            if not content:
-                # Thinking counts against max_tokens, so it can use the whole
-                # budget before the verdict is written.
-                return {
-                    "error": (
-                        f"Judge returned no text (stop_reason: "
-                        f"{message.stop_reason}, max_tokens: {gen.max_tokens})"
-                    )
-                }
-            try:
-                parsed = _parse_last_json_object(content)
-            except json.JSONDecodeError as e:
-                # A malformed verdict is an answer, not a transient failure.
-                return {"error": f"Judge returned non-JSON response: {e}"}
-            if unsupported:
-                parsed["unsupported"] = unsupported
-            return parsed
+            )
+            return read_judge_reply(
+                text, gen=gen, stop_reason=message.stop_reason,
+                unsupported=unsupported, served_model=message.model,
+            )
 
         return with_retry(
             _once,

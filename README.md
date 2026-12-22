@@ -269,6 +269,8 @@ apart from movement in the system you are measuring.
 defaults:
   judge_temperature: 0.0              # default; set 1.0 for the old sampling behaviour
   judge_seed: null                    # optional, where the provider supports it
+  judge_max_tokens: 2048              # output cap per call; thinking counts against it
+  judge_require_pinned: false         # true: stop the run if temperature or seed is refused
 ```
 
 Not every provider supports every parameter. Where one does not, fieldtest drops the parameter,
@@ -298,6 +300,19 @@ A judge running without the parameters you asked for is **not pinned**. Treat it
 variation as real rather than as system noise, and reach for `judge_runs` to measure it. A
 dropped parameter also changes the judge fingerprint, so a pinned run and an unpinned one are not
 compared automatically.
+
+If you gate CI on these rates, set `judge_require_pinned: true`. The first refusal then stops the
+run with exit code 1 and writes no results. It does not apply to `calibrate`, which exists to
+compare judges and names the parameters each one dropped.
+
+**The provider can also change the model and keep the name.** Google answers `gemini-3.7-flash`
+with 3.8, for example. fieldtest records the model each reply says it came from. When two runs
+both recorded one and they differ, they are not compared automatically, and the report says which
+model answered then and which answers now. Runs from before 0.4.0 did not record it and are still
+compared, until a newer run shows a swap.
+
+fieldtest cannot stop your judge from changing. It tells you when it sees a change, and
+`judge_runs` and `calibrate` help you measure the rest.
 
 **The default judge is `claude-haiku-4-5` precisely because it can be pinned.** Newer models are
 moving the other way, so expect pinning to become unavailable, and treat `judge_runs` and
@@ -1414,7 +1429,8 @@ The fields most commonly used for CI gating:
   rather than `== false` if your gate may still meet an older file.
 - `dataset_version` is optional; absent in older runs.
 - `config` names the config file the run was scored from. A run is only auto-compared against another from the same config, since a different one measures different evals. Absent in runs written before 0.3.0.
-- `judge` records the instrument that produced the scores, with `fingerprint` a short stable hash over provider, model, temperature, seed, and per-eval overrides. Two runs that both consulted a judge are not compared automatically when their fingerprints differ. A project with no `llm` evals consults none, and records `"judged": false` with no provider or model — such a run stays comparable in either direction, so adding your first `llm` eval does not discard the history of the deterministic evals beside it. Absent in runs from before v0.3. An `endpoints` key (provider name → base URL) appears inside `judge` only when the judge reached a provider configured by endpoint; with the built-in providers it is absent. An `unsupported` key lists the parameters the provider refused during the run, for example `["temperature (anthropic)"]`, and counts toward the fingerprint; it is absent when nothing was refused, and in runs written before 0.3.2, which did not record it.
+- `judge` records the instrument that produced the scores, with `fingerprint` a short stable hash over provider, model, temperature, seed, and per-eval overrides. Two runs that both consulted a judge are not compared automatically when their fingerprints differ. A project with no `llm` evals consults none, and records `"judged": false` with no provider or model — such a run stays comparable in either direction, so adding your first `llm` eval does not discard the history of the deterministic evals beside it. Absent in runs from before v0.3. An `endpoints` key (provider name → base URL) appears inside `judge` only when the judge reached a provider configured by endpoint; with the built-in providers it is absent. An `unsupported` key lists the parameters the provider refused during the run, for example `["temperature (anthropic)"]`, and counts toward the fingerprint; it is absent when nothing was refused, and in runs written before 0.3.2, which did not record it. A `served` key maps each `provider/model` you asked for to the names the provider said had answered, for example `{"gemini/gemini-3.7-flash": ["gemini-3.8-flash"]}`. It is **not** in the fingerprint: two runs are compared on it only when both have it, so a CI check on `fingerprint` alone will not see a swapped model. It is absent when the provider reports no name, and before 0.4.0. `max_tokens` appears, and counts toward the fingerprint, only when `judge_max_tokens` is not the default.
+- `delta.type_changed` lists evals whose `type` differs from the baseline, such as an `llm` eval rewritten as a `rule`. They are left out of `increased`, `decreased` and `unchanged`, because the two verdicts come from different instruments.
 - `schema_version` is `2`. Runs written before v0.3 have no such key; treat a missing key as `1`.
 
 **Gating on a point estimate at `runs: 5` is gating on noise.** One flipped judgment moves `failure_rate` by 0.2 on its own. `failure_rate_ci[0]` is the conservative alternative — the rate the sample can actually support:

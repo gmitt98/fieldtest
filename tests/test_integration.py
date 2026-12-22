@@ -466,7 +466,8 @@ def test_registered_provider_that_raises_produces_an_error_row_not_a_crash(tmp_p
 class _FakeEndpoint:
     """An OpenAI chat-completions server. Records what it was actually sent."""
 
-    def __init__(self, verdict: str = "Pass", reject: str | None = None):
+    def __init__(self, verdict: str = "Pass", reject: str | None = None,
+                 served: str | None = None):
         import json as _json
         import threading
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -497,7 +498,7 @@ class _FakeEndpoint:
                 self.end_headers()
                 self.wfile.write(_json.dumps({
                     "id": "x", "object": "chat.completion", "created": 0,
-                    "model": payload.get("model", "?"),
+                    "model": served or payload.get("model", "?"),
                     "choices": [{
                         "index": 0, "finish_reason": "stop",
                         "message": {"role": "assistant", "content":
@@ -563,10 +564,10 @@ def test_a_local_endpoint_rejecting_a_parameter_is_reported_not_fatal(tmp_path):
     fire there.
     """
     from fieldtest.config import parse_and_validate
-    from fieldtest.judges.llm import _unsupported_params
+    from fieldtest.judges.observed import JudgeObservations
     from fieldtest.runner import score
 
-    _unsupported_params.clear()
+    observed = JudgeObservations()
     with _FakeEndpoint(verdict="Pass", reject="temperature") as endpoint:
         config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=1,
                                defaults_extra="  provider: openai_compatible\n  model: local-7b\n")
@@ -575,12 +576,13 @@ def test_a_local_endpoint_rejecting_a_parameter_is_reported_not_fatal(tmp_path):
             + f"providers:\n  openai_compatible:\n    base_url: {endpoint.base_url}\n"
         )
         config = parse_and_validate(config_path)
-        _, rows = score(config=config, config_path=config_path, write_artifacts=False)
+        _, rows = score(config=config, config_path=config_path, write_artifacts=False,
+                        observed=observed)
 
     llm_rows = [r for r in rows if r.eval_id == "is_helpful"]
     assert all(r.passed for r in llm_rows), [r.error for r in llm_rows]
     # Retried without it, and said so rather than leaving the judge silently unpinned.
-    assert any("temperature" in p for p in _unsupported_params)
+    assert observed.unsupported == ["temperature (openai_compatible)"]
     assert "temperature" not in endpoint.requests[-1]
 
 
@@ -4118,3 +4120,283 @@ def test_a_judge_that_dropped_nothing_keeps_its_fingerprint():
     block = {"provider": "anthropic", "model": "claude-haiku-4-5",
              "temperature": 0.0, "seed": None, "overrides": {}, "blinded_evals": []}
     assert judge_fingerprint(block) == "4f10569a"
+
+
+# ---------------------------------------------------------------------------
+# What the provider did, as opposed to what was asked for (spec 17)
+# ---------------------------------------------------------------------------
+
+def _score_on(endpoint, config_path, **kwargs):
+    """Score a project against a local endpoint and return (run id, data)."""
+    from fieldtest.config import parse_and_validate
+    from fieldtest.runner import score
+
+    text = config_path.read_text().split("providers:\n")[0]
+    config_path.write_text(
+        text + f"providers:\n  openai_compatible:\n    base_url: {endpoint.base_url}\n")
+    run_id, _ = score(config=parse_and_validate(config_path),
+                      config_path=config_path, **kwargs)
+    path = config_path.parent / "results" / f"{run_id}-data.json"
+    return run_id, json.loads(path.read_text())
+
+
+LOCAL_JUDGE = "  provider: openai_compatible\n  model: local-7b\n"
+
+
+class _Answering(RecordingAdapter):
+    """Reports a serving model and dropped parameters, by requested model."""
+
+    def __init__(self, served=None, drops=None):
+        super().__init__()
+        self.served, self.drops = served or {}, drops or {}
+
+    def call(self, model, *args, **kwargs):
+        reply = super().call(model, *args, **kwargs)
+        if model in self.served:
+            reply["served_model"] = self.served[model]
+        if model in self.drops:
+            reply["unsupported"] = list(self.drops[model])
+        return reply
+
+
+def _score_with(adapter, config_path):
+    from fieldtest.config import parse_and_validate
+    from fieldtest.runner import score
+
+    with patch("fieldtest.judges.llm.get_provider_adapter", return_value=adapter):
+        run_id, _ = score(config=parse_and_validate(config_path), config_path=config_path)
+    results = config_path.parent / "results"
+    return run_id, json.loads((results / f"{run_id}-data.json").read_text())
+
+
+def test_a_provider_that_swaps_the_model_ends_the_baseline_chain(tmp_path):
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=2)
+    asked, results = "claude-haiku-4-5", config_path.parent / "results"
+
+    first_id, first = _score_with(_Answering({asked: "model-a"}), config_path)
+    assert first["judge"]["served"] == {f"anthropic/{asked}": ["model-a"]}
+    assert "answered as: model-a" in (results / f"{first_id}-report.md").read_text()
+    assert "answered as model-a" in (results / f"{first_id}-report.html").read_text()
+
+    second_id, second = _score_with(_Answering({asked: "model-b"}), config_path)
+    assert second["judge"]["fingerprint"] == first["judge"]["fingerprint"]
+    assert second["delta"]["baseline_run_id"] is None
+    reason = second["delta"]["no_baseline_reason"]
+    assert "with model-a then, model-b now" in reason, reason
+
+    _, third = _score_with(_Answering({asked: "model-b"}), config_path)
+    assert third["delta"]["baseline_run_id"] == second_id
+
+
+def test_upgrading_does_not_cost_a_baseline_that_never_recorded_the_model(tmp_path):
+    """Every run before 0.4.0. Unknown is not evidence of a change."""
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=2)
+    first_id, first = _score_with(_Answering(), config_path)
+    assert "served" not in first["judge"]
+
+    _, second = _score_with(_Answering({"claude-haiku-4-5": "model-a"}), config_path)
+    assert second["delta"]["baseline_run_id"] == first_id
+
+
+def test_a_swap_does_not_fall_back_to_a_run_that_never_recorded_the_model(tmp_path):
+    """
+    Found by upgrading a real project: old run, new run, then the swap. The new
+    run was rejected, and the old one behind it accepted, so the swapped judge
+    was compared with the one it replaced and nothing said so.
+    """
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=2)
+    asked = "claude-haiku-4-5"
+    _score_with(_Answering(), config_path)                       # before 0.4.0
+    kept_id, _ = _score_with(_Answering({asked: "model-a"}), config_path)
+    _, swapped = _score_with(_Answering({asked: "model-b"}), config_path)
+    assert swapped["delta"]["baseline_run_id"] is None
+    assert "model-a then, model-b now" in swapped["delta"]["no_baseline_reason"]
+
+    # Swapped back: the run that is known to match is still found.
+    _, back = _score_with(_Answering({asked: "model-a"}), config_path)
+    assert back["delta"]["baseline_run_id"] == kept_id
+
+
+@needs_openai_pkg
+def test_the_answering_model_is_read_from_a_real_sdk_reply(tmp_path):
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=1,
+                           defaults_extra=LOCAL_JUDGE)
+    with _FakeEndpoint(served="local-7b-v2") as endpoint:
+        _, data = _score_on(endpoint, config_path)
+    assert data["judge"]["served"] == {"openai_compatible/local-7b": ["local-7b-v2"]}
+
+
+def test_two_models_answering_one_run_is_a_warning(tmp_path):
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=2)
+
+    class Rolling(RecordingAdapter):
+        def call(self, *args, **kwargs):
+            reply = super().call(*args, **kwargs)
+            return {**reply, "served_model": f"model-{len(self.calls)}"}
+
+    run_id, _ = _score_with(Rolling(), config_path)
+    report = (config_path.parent / "results" / f"{run_id}-report.md").read_text()
+    assert "more than one model" in report and "model-1, model-2" in report
+
+
+@needs_openai_pkg
+def test_require_pinned_stops_the_run_on_the_first_refusal(tmp_path):
+    """Against a real 400. It must not write results, or pay for the other calls."""
+    from fieldtest.errors import JudgeNotPinnedError
+
+    config_path = _project(
+        tmp_path, evals_yaml=LLM_EVAL, runs=30,
+        defaults_extra=LOCAL_JUDGE + "  judge_require_pinned: true\n")
+    with _FakeEndpoint(reject="temperature") as endpoint:
+        with pytest.raises(JudgeNotPinnedError, match="does not accept temperature"):
+            _score_on(endpoint, config_path, concurrency=1)
+        # Two requests per call: refused, then retried without it.
+        assert len(endpoint.requests) <= 6, len(endpoint.requests)
+    assert not list((config_path.parent / "results").iterdir())
+
+
+@needs_openai_pkg
+def test_require_pinned_does_not_stop_a_judge_that_accepts_everything(tmp_path):
+    config_path = _project(
+        tmp_path, evals_yaml=LLM_EVAL, runs=2,
+        defaults_extra=LOCAL_JUDGE + "  judge_require_pinned: true\n")
+    with _FakeEndpoint() as endpoint:
+        _, data = _score_on(endpoint, config_path)
+    assert "unsupported" not in data["judge"]
+
+
+def test_require_pinned_exits_1_with_no_traceback(tmp_path):
+    from click.testing import CliRunner
+
+    from fieldtest.cli import main
+
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=2,
+                           defaults_extra="  judge_require_pinned: true\n")
+    adapter = _Answering(drops={"claude-haiku-4-5": ["temperature"]})
+    with patch("fieldtest.judges.llm.get_provider_adapter", return_value=adapter):
+        result = CliRunner().invoke(main, ["score", "--config", str(config_path)])
+    assert result.exit_code == 1
+    assert "judge_require_pinned" in result.output
+    assert "Traceback" not in result.output and "file a bug" not in result.output
+
+
+def test_require_pinned_rejects_a_judge_configured_to_sample():
+    from fieldtest.config import Defaults
+
+    with pytest.raises(ValueError, match="samples freely"):
+        Defaults(judge_require_pinned=True, judge_temperature=0.7)
+    Defaults(judge_require_pinned=True, judge_temperature=0.7, judge_seed=1)
+    with pytest.raises(ValueError, match="at least 1"):
+        Defaults(judge_max_tokens=0)
+
+
+@needs_openai_pkg
+def test_the_token_cap_reaches_the_provider_and_the_judge_block(tmp_path):
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=1,
+                           defaults_extra=LOCAL_JUDGE)
+    with _FakeEndpoint() as endpoint:
+        _, before = _score_on(endpoint, config_path)
+        config_path.write_text(config_path.read_text().replace(
+            "  model: local-7b\n", "  model: local-7b\n  judge_max_tokens: 8192\n"))
+        _, after = _score_on(endpoint, config_path)
+        sent = [r["max_tokens"] for r in endpoint.requests]
+    assert sent == [2048, 8192]
+    assert "max_tokens" not in before["judge"], "the default must not move a fingerprint"
+    assert after["judge"]["max_tokens"] == 8192
+    assert "max_tokens: 2048 → 8192" in after["delta"]["no_baseline_reason"]
+
+
+def test_an_eval_that_changes_type_is_not_compared(tmp_path):
+    """
+    The deferred item from 0.3.0. is_helpful keeps its id and goes from a judge
+    to a rule; is_kind stays a judge and must still be compared.
+    """
+    from click.testing import CliRunner
+
+    from fieldtest.cli import main
+
+    kind = LLM_EVAL.replace("is_helpful", "is_kind")
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL + kind, runs=2)
+    results = config_path.parent / "results"
+    first_id, _ = _score_with(RecordingAdapter(verdicts=[False] * 4), config_path)
+
+    config_path.write_text(config_path.read_text().replace(
+        LLM_EVAL, RULE_EVAL.replace("has_hello", "is_helpful").replace("good", "right")))
+    (config_path.parent / "rules.py").write_text(
+        "from fieldtest import rule\n"
+        "@rule('is_helpful')\n"
+        "def check(output, inputs):\n"
+        "    return {'passed': True, 'detail': 'ok'}\n")
+    second_id, second = _score_with(RecordingAdapter(), config_path)
+
+    delta = second["delta"]
+    assert delta["baseline_run_id"] == first_id
+    assert [(c["eval_id"], c["previous"], c["current"]) for c in delta["type_changed"]] \
+        == [("is_helpful", "llm", "rule")]
+    moved = {e["eval_id"] for e in delta["increased"] + delta["decreased"]}
+    assert moved == {"is_kind"}, "only the eval that kept its instrument is compared"
+
+    for suffix in ("-report.md", "-report.html"):
+        text = (results / f"{second_id}{suffix}").read_text()
+        assert "eval type changed: is_helpful (llm → rule)" in text, suffix
+
+    diff = ["diff", second_id, "--config", str(config_path)]
+    for args in (diff, diff + ["--baseline", first_id]):
+        out = CliRunner().invoke(main, args).output
+        assert "eval type changed: is_helpful (llm → rule)" in out, out
+
+    # A delta stored before 0.4.0 has no such key and was computed across the change.
+    path = results / f"{second_id}-data.json"
+    stored = json.loads(path.read_text())
+    del stored["delta"]["type_changed"]
+    path.write_text(json.dumps(stored))
+    out = CliRunner().invoke(main, diff).output
+    assert "Pass --baseline" in out and "is_helpful (llm → rule)" in out, out
+
+
+def test_a_baseline_with_no_recorded_types_is_still_compared(tmp_path):
+    """
+    The first attempt at the check above marked every eval of every older
+    baseline as changed, and was reverted for it.
+    """
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=2)
+    first_id, _ = _score_with(RecordingAdapter(verdicts=[False, False]), config_path)
+    path = config_path.parent / "results" / f"{first_id}-data.json"
+    old = json.loads(path.read_text())
+    for row in old["rows"]:
+        del row["type"]
+    path.write_text(json.dumps(old))
+
+    _, second = _score_with(RecordingAdapter(), config_path)
+    assert second["delta"]["type_changed"] == []
+    assert [e["eval_id"] for e in second["delta"]["decreased"]] == ["is_helpful"]
+
+
+def test_calibrate_names_what_each_panel_judge_dropped(tmp_path):
+    """
+    Panel judges run in parallel and shared one global record, so none could be
+    told apart. Repeated because the defect was a race.
+    """
+    from fieldtest.calibrate import format_calibration, run_calibration
+    from fieldtest.config import parse_and_validate
+
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=3,
+                           defaults_extra="  judge_require_pinned: true\n")
+    config_path.write_text(config_path.read_text() + (
+        "calibration:\n  panel:\n"
+        "    - { provider: anthropic, model: pinned }\n"
+        "    - { provider: anthropic, model: loose }\n"))
+    config = parse_and_validate(config_path)
+    adapter = _Answering({"pinned": "pinned-v1"}, drops={"loose": ["temperature"]})
+
+    for _ in range(10):
+        with patch("fieldtest.judges.llm.get_provider_adapter", return_value=adapter):
+            _, data = run_calibration(config, config_path)
+        by_model = {m["model"]: m for m in data["panel"]}
+        assert by_model["pinned"]["unsupported"] == []
+        assert by_model["loose"]["unsupported"] == ["temperature (anthropic)"]
+        assert by_model["pinned"]["served"] == ["pinned-v1"]
+
+    report = format_calibration(data)
+    assert "anthropic/loose is not pinned" in report
+    assert "anthropic/pinned answered as: pinned-v1" in report

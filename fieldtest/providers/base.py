@@ -13,6 +13,9 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel
 
 
+DEFAULT_MAX_TOKENS = 2048
+
+
 class JudgeGenerationConfig(BaseModel):
     """
     Generation settings for a judge call.
@@ -24,7 +27,7 @@ class JudgeGenerationConfig(BaseModel):
     """
     temperature: float = 0.0
     seed:        Optional[int] = None
-    max_tokens:  int = 2048
+    max_tokens:  int = DEFAULT_MAX_TOKENS
 
 
 class RetryPolicy(BaseModel):
@@ -294,6 +297,10 @@ class ProviderAdapter(ABC):
         them in an optional "unsupported" list on the successful return rather
         than failing. call_judge_llm() collects those for the report header.
 
+        May also name the model that answered, as the provider reported it, in
+        an optional "served_model" string. Omit it when the provider does not
+        say: an absent name is recorded as unknown, never as a match.
+
         Applies `retry` to transient failures, so an overloaded provider does
         not silently shrink the sample by erroring out of the denominator.
         """
@@ -303,6 +310,55 @@ class ProviderAdapter(ABC):
 # ---------------------------------------------------------------------------
 # Judge response parsing
 # ---------------------------------------------------------------------------
+
+# What an adapter says about a call, beside the verdict. Cleared from the judge's
+# own JSON first, so a judge that emits one of these keys cannot speak for it.
+_ADAPTER_KEYS = ("unsupported", "served_model", "renamed")
+
+# "max_tokens" (Anthropic), "length" (OpenAI), MAX_TOKENS (Gemini, an enum).
+_TRUNCATED = ("max_tokens", "length")
+
+
+def read_judge_reply(
+    text: Optional[str],
+    *,
+    gen: JudgeGenerationConfig,
+    stop_reason: Any,
+    unsupported: list,
+    served_model: Any,
+) -> dict:
+    """
+    One provider reply as the dict ProviderAdapter.call() returns.
+
+    Shared because the failures are: every provider can return no text, or half
+    a verdict, when thinking uses up the output cap, and each adapter reported
+    that as a different crash or a bare JSON error.
+    """
+    reason = str(getattr(stop_reason, "name", None) or stop_reason)
+    hint = (
+        f". The reply hit the {gen.max_tokens}-token cap, which includes any "
+        f"thinking; raise defaults.judge_max_tokens"
+        if reason.lower() in _TRUNCATED else ""
+    )
+
+    text = (text or "").strip()
+    if not text:
+        reply = {"error": f"Judge returned no text (stop reason: {reason}){hint}"}
+    else:
+        try:
+            reply = _parse_last_json_object(text)
+            for key in _ADAPTER_KEYS:
+                reply.pop(key, None)
+        except json.JSONDecodeError as e:
+            # A malformed verdict is an answer, not a transient failure.
+            reply = {"error": f"Judge returned non-JSON response: {e}{hint}"}
+
+    if unsupported:
+        reply["unsupported"] = list(unsupported)
+    if isinstance(served_model, str) and served_model:
+        reply["served_model"] = served_model
+    return reply
+
 
 def _strip_code_fences(content: str) -> str:
     """Some models (e.g. Haiku) wrap JSON in markdown code fences."""

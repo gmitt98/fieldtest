@@ -626,14 +626,14 @@ hr.divider {
       <a class="nav-link" href="#judge">Judge</a>
       <a class="nav-link" href="#philosophy">Philosophy</a>
     </div>
-    <span class="nav-pill">v0.3.2</span>
+    <span class="nav-pill">v0.4.0</span>
   </div>
 </nav>
 
 <!-- ── Hero ── -->
 <div class="hero">
   <div class="container">
-    <div class="hero-eyebrow">fieldtest v0.3.2 release</div>
+    <div class="hero-eyebrow">fieldtest v0.4.0 release</div>
     <h1>Eval practice,<br><span>not just eval tooling.</span></h1>
     <p class="hero-sub">
       Drop <code style="color:#7ec8e3;font-size:16px;">fieldtest</code> into any AI project. Write one config file.
@@ -677,9 +677,9 @@ hr.divider {
       <div class="terminal-body">
 <pre><span class="t-prompt">$</span> <span class="t-cmd">pip install fieldtest</span>
 <span class="t-dim">Collecting fieldtest</span>
-<span class="t-dim">  Downloading fieldtest-0.3.2-py3-none-any.whl</span>
+<span class="t-dim">  Downloading fieldtest-0.4.0-py3-none-any.whl</span>
 <span class="t-dim">Installing collected packages: fieldtest</span>
-<span class="t-green">Successfully installed fieldtest-0.3.2</span>
+<span class="t-green">Successfully installed fieldtest-0.4.0</span>
 
 <span class="t-prompt">$</span> <span class="t-cmd">fieldtest demo --example rag --offline</span>
 <span class="t-dim"># Eval Report</span>
@@ -1489,7 +1489,7 @@ Total reimbursable: <span class="t-red">$886.10</span></span></pre>
         <div class="of-icon">🔖</div>
         <div class="of-body">
           <div class="of-name">Recorded on every run</div>
-          <div class="of-desc">Provider, model, temperature, seed, per-eval overrides, and a fingerprint over all of it. Swapping the judge and rescoring used to produce a diff indistinguishable from a regression. Runs with different fingerprints are no longer compared automatically.</div>
+          <div class="of-desc">Provider, model, temperature, seed, per-eval overrides, and a fingerprint over all of it. Swapping the judge and rescoring used to produce a diff indistinguishable from a regression. Runs with different fingerprints are not compared automatically, and neither are runs where the provider answered the same request with a different model.</div>
         </div>
       </div>
       <div class="of-card">
@@ -1559,6 +1559,8 @@ Total reimbursable: <span class="t-red">$886.10</span></span></pre>
 <pre><span class="cy">defaults:</span>
   <span class="cy">judge_temperature:</span> <span class="cs">0.0</span>          <span class="cc"># the instrument, held still</span>
   <span class="cy">judge_seed:</span> <span class="cs">null</span>                <span class="cc"># where the provider supports one</span>
+  <span class="cy">judge_max_tokens:</span> <span class="cs">2048</span>          <span class="cc"># raise for a judge that thinks at length</span>
+  <span class="cy">judge_require_pinned:</span> <span class="cs">false</span>     <span class="cc"># true: stop if the provider refuses temperature or seed</span>
   <span class="cy">judge_retry:</span>                     <span class="cc"># 5/10/20/40/60/60s by default</span>
     <span class="cy">max_attempts:</span> <span class="cs">6</span>
   <span class="cy">confidence_level:</span> <span class="cs">0.95</span>         <span class="cc"># Wilson interval width, not a model's self-report</span>
@@ -1805,7 +1807,7 @@ Next steps:
       <a href="https://pypi.org/project/fieldtest/">PyPI</a>
       <a href="https://fieldtest.run">fieldtest.run</a>
     </div>
-    <div>v0.3.2 · MIT License · 2026</div>
+    <div>v0.4.0 · MIT License · 2026</div>
     <div style="margin-top: 6px; font-size: 12px; color: #555;">fieldtest is open source. Built for engineers, PM, and other builders who need measurement, not magic.</div>
   </div>
 </div>

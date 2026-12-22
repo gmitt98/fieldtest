@@ -21,6 +21,7 @@ from fieldtest.results.calibration_analysis import analyze, collect_human_labels
 # Re-exported: the renderer lives in results/ with the other report writers,
 # and `from fieldtest.calibrate import format_calibration` keeps working.
 from fieldtest.results.calibration_report import format_calibration
+from fieldtest.judges.observed import JudgeObservations
 from fieldtest.results.provenance import build_judge_block
 
 _MISSING_PANEL = """\
@@ -52,6 +53,10 @@ def config_for_judge(config: Config, judge: PanelJudge) -> Config:
     swapped = config.model_copy(deep=True)
     swapped.defaults.provider = judge.provider
     swapped.defaults.model    = judge.model
+    # The gate protects rates someone will act on. A panel exists to compare
+    # judges, and refusing the unpinnable ones would leave no way to ask whether
+    # one is good enough to switch to. The report names what each one dropped.
+    swapped.defaults.judge_require_pinned = False
     # Per-eval overrides would pin an eval to one model and defeat the panel.
     for uc in swapped.use_cases:
         for ev in uc.evals:
@@ -141,6 +146,7 @@ def run_calibration(
 
     def _score_with(judge: PanelJudge):
         swapped = config_for_judge(config, judge)
+        observed = JudgeObservations()
         _, rows = score(
             config=swapped,
             config_path=config_path,
@@ -149,8 +155,9 @@ def run_calibration(
             concurrency=per_judge_concurrency,
             verbose=verbose,
             write_artifacts=False,
+            observed=observed,
         )
-        return swapped, rows
+        return build_judge_block(swapped, observed), rows
 
     if progress:
         for judge in panel:
@@ -163,14 +170,16 @@ def run_calibration(
     judge_rows  = []
     panel_meta  = []
 
-    for judge, (swapped, rows) in zip(panel, scored):
+    for judge, (block, rows) in zip(panel, scored):
         label = judge_label(judge)
         judge_rows.append((label, rows))
         panel_meta.append({
             "judge":       label,
             "provider":    judge.provider,
             "model":       judge.model,
-            "fingerprint": build_judge_block(swapped)["fingerprint"],
+            "fingerprint": block["fingerprint"],
+            "unsupported": block.get("unsupported", []),
+            "served":      block.get("served", {}).get(label, []),
             # Judge calls only. A regex or rule row never reached a provider,
             # and counting it here would contradict the projection printed
             # moments earlier by project_calls().

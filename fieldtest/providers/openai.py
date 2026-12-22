@@ -6,16 +6,15 @@ Reads OPENAI_API_KEY from env.
 """
 from __future__ import annotations
 
-import json
 import os
 
 from fieldtest.providers.base import (
     JudgeGenerationConfig,
     ProviderAdapter,
     RetryPolicy,
-    _parse_last_json_object,
     call_dropping_unsupported,
     make_is_retryable,
+    read_judge_reply,
     with_retry,
 )
 
@@ -90,20 +89,17 @@ class OpenAIAdapter(ProviderAdapter):
                 renames={"max_tokens": "max_completion_tokens"},
                 renamed=renamed,
             )
-            content = response.choices[0].message.content.strip()
-            try:
-                parsed = _parse_last_json_object(content)
-            except json.JSONDecodeError as e:
-                # A malformed verdict is an answer, not a transient failure.
-                return {"error": f"Judge returned non-JSON response: {e}"}
-            if unsupported:
-                parsed["unsupported"] = unsupported
+            choice = response.choices[0]
+            reply = read_judge_reply(
+                choice.message.content, gen=gen, stop_reason=choice.finish_reason,
+                unsupported=unsupported, served_model=response.model,
+            )
             if renamed:
                 # Not a capability loss, so it stays out of `unsupported` and out
                 # of the report. Exposed so a live test can see the rename fire
                 # rather than infer it from the call not failing.
-                parsed["renamed"] = renamed
-            return parsed
+                reply["renamed"] = renamed
+            return reply
 
         return with_retry(
             _once,

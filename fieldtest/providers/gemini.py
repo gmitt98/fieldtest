@@ -6,16 +6,15 @@ Reads GEMINI_API_KEY from env.
 """
 from __future__ import annotations
 
-import json
 import os
 
 from fieldtest.providers.base import (
     JudgeGenerationConfig,
     ProviderAdapter,
     RetryPolicy,
-    _parse_last_json_object,
     call_dropping_unsupported,
     make_is_retryable,
+    read_judge_reply,
     with_retry,
 )
 
@@ -88,15 +87,12 @@ class GeminiAdapter(ProviderAdapter):
                 # moves it must be renamed rather than dropped.
                 renames={"max_output_tokens": "max_tokens"},
             )
-            content = response.text.strip()
-            try:
-                parsed = _parse_last_json_object(content)
-            except json.JSONDecodeError as e:
-                # A malformed verdict is an answer, not a transient failure.
-                return {"error": f"Judge returned non-JSON response: {e}"}
-            if unsupported:
-                parsed["unsupported"] = unsupported
-            return parsed
+            candidates = response.candidates or [None]
+            return read_judge_reply(
+                response.text, gen=gen,
+                stop_reason=getattr(candidates[0], "finish_reason", None),
+                unsupported=unsupported, served_model=response.model_version,
+            )
 
         return with_retry(
             _once,

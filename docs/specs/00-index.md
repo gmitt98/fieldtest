@@ -31,6 +31,7 @@ measure nothing.
 | 12 | [Verification tiers](12-verification-tiers.md) | 2 | 11 | shipped |
 | 13 | [Judge input visibility](13-judge-input-visibility.md) | 1 | 03 | shipped |
 | 14 | [Sample datasets](14-sample-datasets.md) | 3 | 13 | shipped |
+| 17 | [What the judge did](17-judge-observation.md) | 1 | 01, 02, 08 | shipped |
 
 ## Version boundary
 

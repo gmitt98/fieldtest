@@ -345,8 +345,11 @@ def diff(run_id: Optional[str], baseline_id: Optional[str], config_path: Optiona
                 err=True,
             )
             sys.exit(1)
+        from fieldtest.results.aggregator import eval_types
+
         delta = build_delta(current_data.get("summary", {}), baseline_path,
-                            config_id=current_data.get("config"))
+                            config_id=current_data.get("config"),
+                            current_types=eval_types(current_data.get("rows")))
     else:
         delta = current_data.get("delta", {})
         base_id = delta.get("baseline_run_id")
@@ -468,9 +471,7 @@ def diff(run_id: Optional[str], baseline_id: Optional[str], config_path: Optiona
         click.echo(
             f"⚠ {'This run consults a judge and the baseline did not' if added else 'The baseline consulted a judge and this run does not'} "
             f"— an eval only one of them judges has no counterpart and is "
-            f"reported as added or removed. An eval that kept its id and "
-            f"changed between llm and rule is still compared, and that "
-            f"comparison spans two different instruments."
+            f"reported as added or removed."
         )
         click.echo("")
 
@@ -503,6 +504,34 @@ def diff(run_id: Optional[str], baseline_id: Optional[str], config_path: Optiona
             f"the baseline ({shown}) — these deltas include a change of population."
         )
         click.echo("")
+
+    if base_run_id and delta.get("type_changed"):
+        from fieldtest.results.aggregator import describe_type_changes
+
+        click.echo(
+            f"⚠ Not compared, eval type changed: "
+            f"{describe_type_changes(delta['type_changed'])} — a judge and a "
+            f"deterministic check are different instruments."
+        )
+        click.echo("")
+    elif (base_run_id and "type_changed" not in delta
+          and not baseline_data.get("__unreadable__")):
+        # A delta stored by a version that did not look. The numbers below were
+        # computed across the change and are printed as they were stored.
+        from fieldtest.results.aggregator import describe_type_changes, eval_types
+
+        was, now = eval_types(baseline_data.get("rows")), eval_types(current_data.get("rows"))
+        crossed = [
+            {"eval_id": key[1], "previous": was[key], "current": now[key]}
+            for key in sorted(set(was) & set(now)) if was[key] != now[key]
+        ]
+        if crossed:
+            click.echo(
+                f"⚠ Eval type changed: {describe_type_changes(crossed)} — these "
+                f"stored deltas compare a judge with a deterministic check. "
+                f"Pass --baseline {base_run_id} to recompute without them."
+            )
+            click.echo("")
 
     share = delta.get("baseline_error_share") or 0.0
     if base_run_id and share >= 0.1:

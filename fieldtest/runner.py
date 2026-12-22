@@ -27,10 +27,11 @@ from fieldtest.config import (
 from fieldtest.errors import ConfigError, OutputError
 from fieldtest.fixtures import find_fixture_path
 from fieldtest.judges.dispatch import dispatch_judge
-from fieldtest.judges.llm import get_unsupported_params, reset_unsupported_params
+from fieldtest.judges.observed import JudgeObservations
 from fieldtest.results.aggregator import (
     build_delta,
     build_summary,
+    eval_types,
     find_baseline_with_reason,
 )
 from fieldtest.results.provenance import build_judge_block
@@ -53,6 +54,7 @@ def score(
     concurrency: int = 5,
     verbose: bool = False,
     write_artifacts: bool = True,
+    observed: Optional[JudgeObservations] = None,
 ) -> tuple[str, list[ResultRow]]:
     """
     Core scoring logic. Returns (run_id, rows).
@@ -61,7 +63,16 @@ def score(
     Raises:
       OutputError  — missing outputs (unless allow_partial)
       ConfigError  — rule registration issues, unknown types
+      JudgeNotPinnedError — a judge setting was refused under judge_require_pinned
+
+    `observed`, when given, is filled with what the providers did, for a caller
+    that asks for no artifacts to read it from.
     """
+    # A copy, so the record below belongs to this run alone even when the caller
+    # scores one Config twice, or several at once.
+    config = config.model_copy()
+    config._observed = observed if observed is not None else JudgeObservations()
+
     if concurrency < 1:
         raise ConfigError(f"--concurrency must be at least 1, got {concurrency}.")
 
@@ -174,7 +185,6 @@ def score(
 
     run_id = make_run_id()
     all_results: list[ResultRow] = []
-    reset_unsupported_params()
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         future_map = {
             pool.submit(
@@ -183,7 +193,14 @@ def score(
             for (uc_id, ev, output, fixture, run, judge_run) in judge_tasks
         }
         for future in as_completed(future_map):
-            result = future.result()
+            try:
+                result = future.result()
+            except BaseException:
+                # Leaving the `with` waits for the queue to drain, so a run that
+                # had already failed kept paying for every remaining judge call.
+                for pending in future_map:
+                    pending.cancel()
+                raise
             all_results.append(result)
             if verbose:
                 if result.error:
@@ -221,10 +238,9 @@ def score(
 
     summary = build_summary(all_results, config, labels=human_labels)
 
-    # Built after scoring: what the provider refused is only known by then, and
-    # it is part of which instrument ran.
-    unsupported = get_unsupported_params()
-    judge_block = build_judge_block(config, unsupported)
+    # Built after scoring: what the provider refused, and which model answered,
+    # are only known by then, and both are part of which instrument ran.
+    judge_block = build_judge_block(config, config.observed)
 
     # Auto-detect baseline — same set + dataset_version only, to avoid misleading
     # cross-set or cross-snapshot deltas.
@@ -244,7 +260,10 @@ def score(
             config_id=config_identity(config),
         )
 
-    delta = build_delta(summary, baseline_path, config_id=config_identity(config))
+    delta = build_delta(
+        summary, baseline_path, config_id=config_identity(config),
+        current_types=eval_types(all_results),
+    )
 
     # find_baseline never selects a baseline judged differently, so this can
     # only be reached through an explicit --baseline — which skips that filter
@@ -279,7 +298,7 @@ def score(
             set_name=set_name,
             partial=allow_partial and bool(partial_missing),
             partial_details=partial_missing if allow_partial else None,
-            unsupported_params=unsupported,
+            judge=judge_block,
         )
     except OSError as e:
         # The judging is done and possibly paid for; a permissions problem on

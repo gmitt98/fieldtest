@@ -54,7 +54,7 @@ def write_results(
     set_name: str = "full",
     partial: bool = False,
     partial_details: Optional[list[str]] = None,
-    unsupported_params: Optional[list[str]] = None,
+    judge: Optional[dict] = None,
 ) -> None:
     """
     Write {run_id}-data.json, {run_id}-data.csv, {run_id}-report.md,
@@ -70,10 +70,16 @@ def write_results(
     report_csv_path  = output_dir / f"{run_id}{REPORT_CSV}"
     html_path        = output_dir / f"{run_id}{REPORT_HTML}"
 
+    # The runner passes the block it compared baselines with, so the file cannot
+    # record a different judge from the one the delta was decided on.
+    if judge is None:
+        from fieldtest.results.provenance import build_judge_block
+        judge = build_judge_block(config)
+
     # Build all content before writing — fail fast before any file is created
     json_content        = _build_json(
         rows, summary, delta, config, run_id, set_name, partial, partial_details,
-        unsupported_params,
+        judge,
     )
 
     # Raw rows are what -data.json and -data.csv carry; the human-facing views
@@ -83,7 +89,7 @@ def write_results(
     data_csv_content    = _build_data_csv(rows)
     md_content          = format_report(
         view_rows, summary, delta, config, run_id, set_name, partial, partial_details,
-        unsupported_params,
+        judge,
     )
     report_csv_content  = format_report_csv(view_rows, config)
 
@@ -109,7 +115,7 @@ def _build_json(
     set_name: str,
     partial: bool = False,
     partial_details: Optional[list[str]] = None,
-    unsupported_params: Optional[list[str]] = None,
+    judge: Optional[dict] = None,
 ) -> str:
     """Serialize result data to JSON string."""
     fixture_ids = {r.fixture_id for r in rows if not r.skipped}
@@ -125,15 +131,13 @@ def _build_json(
     if config.use_cases:
         judge_runs = resolve_judge_runs(config, config.use_cases[0])
 
-    from fieldtest.results.provenance import build_judge_block
-
     data = {
         "schema_version":  2,
         "run_id":          run_id,
         "set":             set_name,
         "dataset_version": dataset_version,
         "config":          config_identity(config),
-        "judge":           build_judge_block(config, unsupported_params),
+        "judge":           judge,
         "fixture_count":   len(fixture_ids),
         "runs":            runs,
         "judge_runs":      judge_runs,

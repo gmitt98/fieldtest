@@ -219,6 +219,39 @@ def test_live_pinned_temperature_is_accepted_or_reported():
     )
 
 
+@pytest.mark.parametrize("name, model", [
+    pytest.param("anthropic", "claude-haiku-4-5", marks=needs_anthropic),
+    pytest.param("openai", "gpt-6-luna", marks=needs_openai),
+    pytest.param("gemini", "gemini-3.7-flash", marks=needs_gemini),
+])
+def test_live_provider_names_the_model_that_answered(name, model):
+    """
+    Runs are compared on this name, so a provider that spelled one model two
+    ways would end baselines for nothing. Hence the second call. The names are
+    emitted as a warning because pytest hides print on a passing test, and what
+    each provider says is the thing worth reading in the log.
+
+    gemini-3.7-flash because Google answers it with another model: the case the
+    record exists for.
+    """
+    import warnings
+
+    from fieldtest.providers import get_provider_adapter
+
+    adapter = get_provider_adapter(name)
+    replies = [adapter.call(model, PROMPT, GEN, RETRY) for _ in range(2)]
+    for r in replies:
+        assert "error" not in r, r.get("error")
+    served = [r.get("served_model") for r in replies]
+    warnings.warn(f"{name}/{model} answered as {served}")
+
+    assert all(served), f"{name} did not say which model answered"
+    assert served[0] == served[1], f"{name} named one model two ways: {served}"
+    if name == "gemini":
+        assert served[0] != model, (
+            f"{model} is answered as itself again; pick another rerouted name")
+
+
 @needs_anthropic
 def test_live_anthropic_verdict_survives_a_judge_that_thinks_first(monkeypatch):
     """
