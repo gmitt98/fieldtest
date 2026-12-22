@@ -114,9 +114,9 @@ def test_live_anthropic_returns_parseable_json():
 def test_live_openai_returns_parseable_json():
     from fieldtest.providers.openai import OpenAIAdapter
 
-    models = _openai_models(("gpt-4o-mini",))
+    models = _openai_models(("gpt-6-luna",))
     if not models:
-        pytest.skip("no gpt-4o-mini on this key")
+        pytest.skip("no gpt-6-luna on this key")
     r = OpenAIAdapter().call(models[0], PROMPT, GEN, RETRY)
     assert "error" not in r, r.get("error")
     assert r["answer"] == "Pass"
@@ -156,7 +156,9 @@ def test_live_unsupported_parameter_is_dropped_and_named():
     """
     from fieldtest.providers.openai import OpenAIAdapter
 
-    models = _openai_models(("o1", "o3", "o4", "gpt-5"))
+    # Named rather than "first match": as older models shut down, the first
+    # match drifted, and a failure did not say which model it had called.
+    models = _openai_models(("gpt-6-luna",))
     if not models:
         pytest.skip("no reasoning model on this key")
 

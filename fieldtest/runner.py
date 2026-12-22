@@ -221,6 +221,11 @@ def score(
 
     summary = build_summary(all_results, config, labels=human_labels)
 
+    # Built after scoring: what the provider refused is only known by then, and
+    # it is part of which instrument ran.
+    unsupported = get_unsupported_params()
+    judge_block = build_judge_block(config, unsupported)
+
     # Auto-detect baseline — same set + dataset_version only, to avoid misleading
     # cross-set or cross-snapshot deltas.
     no_baseline_reason = None
@@ -232,7 +237,7 @@ def score(
             # There is no judge for a candidate's judge to differ from. The
             # whole block, not its hash, so the rejection can name what differs.
             judge=(
-                build_judge_block(config)
+                judge_block
                 if any(ev.is_judged for uc in config.use_cases for ev in uc.evals)
                 else None
             ),
@@ -251,7 +256,7 @@ def score(
         from fieldtest.results.provenance import describe_judge_change
 
         change = describe_judge_change(
-            build_judge_block(config), delta.get("baseline_judge"))
+            judge_block, delta.get("baseline_judge"))
         if change:
             delta["baseline_judge_change"] = change
 
@@ -274,7 +279,7 @@ def score(
             set_name=set_name,
             partial=allow_partial and bool(partial_missing),
             partial_details=partial_missing if allow_partial else None,
-            unsupported_params=get_unsupported_params(),
+            unsupported_params=unsupported,
         )
     except OSError as e:
         # The judging is done and possibly paid for; a permissions problem on

@@ -31,7 +31,7 @@ No calibration panel configured.
     calibration:
       panel:
         - { provider: anthropic, model: claude-haiku-4-5 }
-        - { provider: openai,    model: gpt-5 }
+        - { provider: openai,    model: gpt-6-luna }
 
   A panel needs at least two judges — agreement is a property of a pair."""
 

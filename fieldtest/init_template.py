@@ -80,7 +80,7 @@ use_cases:
 defaults:
   provider: anthropic       # anthropic | openai
   model: claude-haiku-4-5   # a judge you can pin: 5-series models reject temperature
-                            # openai: gpt-4o, gpt-4o-mini
+                            # openai: gpt-6-luna (rejects temperature)
   runs: 5
 """
 

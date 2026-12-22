@@ -19,13 +19,21 @@ from fieldtest.config import Config
 FINGERPRINT_LENGTH = 8
 
 
-def build_judge_block(config: Config) -> dict:
+def build_judge_block(
+    config: Config,
+    unsupported: Optional[list[str]] = None,
+) -> dict:
     """
     The judge configuration for a run: defaults, per-eval overrides, fingerprint.
 
     `overrides` carries only evals whose provider or model differs from defaults,
     and serializes as {} rather than being omitted, so consumers can index it
     unconditionally.
+
+    `unsupported` is what the provider refused during the run. The rest of the
+    block is what was asked for, and the two differ: a judge that dropped
+    temperature still recorded 0.0, so a pinned run and an unpinned one hashed
+    identically and were compared as one instrument.
     """
     # report.py already declines to name a judge for a rules-only project,
     # for the reason stated there: it would describe an instrument that never
@@ -89,6 +97,8 @@ def build_judge_block(config: Config) -> dict:
     }
     if endpoints:
         judge["endpoints"] = endpoints
+    if unsupported:
+        judge["unsupported"] = sorted(unsupported)
     judge["fingerprint"] = judge_fingerprint(judge)
     return judge
 
@@ -115,6 +125,11 @@ def judge_fingerprint(judge: dict) -> str:
     endpoints = judge.get("endpoints")
     if endpoints:
         payload["endpoints"] = endpoints
+    # Same rule: present only when something was dropped, so every judge that
+    # got the parameters it asked for keeps the fingerprint it already had.
+    unsupported = judge.get("unsupported")
+    if unsupported:
+        payload["unsupported"] = unsupported
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()[:FINGERPRINT_LENGTH]
 
@@ -173,6 +188,16 @@ def describe_judge_change(current: Optional[dict], baseline: Optional[dict]) -> 
         if lost:
             parts.append(f"{', '.join(lost)} now see the inputs")
         changes.append("judge input visibility changed: " + "; ".join(parts))
+
+    # "none recorded", not "none": runs before 0.3.2 dropped parameters without
+    # writing it down, so absence there does not mean the judge was pinned.
+    cur_un, base_un = current.get("unsupported", []), baseline.get("unsupported", [])
+    if cur_un != base_un:
+        changes.append(
+            f"judge parameters ignored by provider: "
+            f"{', '.join(base_un) or 'none recorded'} → "
+            f"{', '.join(cur_un) or 'none recorded'}"
+        )
 
     if not changes:
         # Something in the hashed payload differs that this version cannot name

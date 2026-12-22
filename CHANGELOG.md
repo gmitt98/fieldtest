@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.2
+
+**The default judge is pinned again.** anthropic 2.x sends API version
+2026-10-21, which rejects `temperature` on every model. fieldtest dropped the
+parameter and carried on, so with that SDK installed the default judge sampled
+at the provider default. The report header said so; nothing else did. fieldtest
+now sends API version 2023-06-01 itself, so the installed SDK no longer decides
+whether the judge holds still.
+
+**A judge that dropped a parameter has a different fingerprint.** It recorded
+the temperature you asked for, not whether the provider used it, so a pinned
+run and an unpinned one were compared as the same judge. Dropped parameters are
+now in `-data.json` as `judge.unsupported` and in the fingerprint, and `score`,
+`diff` and the HTML report name them. A judge that got everything it asked for
+keeps its fingerprint.
+
+**What you may see on upgrade.**
+- If your judge refuses `temperature` or `judge_seed`, the first run has no
+  baseline and says why. Later runs compare normally.
+- If you scored with 0.3.1 or earlier and anthropic 2.x installed, those runs
+  were unpinned but do not record it in `-data.json`, so your next run will
+  still be compared against them. Check the old `-report.md` for "judge
+  parameters ignored by provider: temperature", and rescore the same outputs
+  for a clean baseline.
+
+**Another OpenAI refusal is recognised.** "Model incompatible request argument
+supplied: temperature" failed every judge call instead of dropping the
+parameter.
+
+**Model names.** Docs, the `init` template and examples no longer name `gpt-5`,
+`gpt-4o` or `gemini-3.7-flash`, which are shut down, shutting down, or answered
+by a newer model.
+
 ## 0.3.1
 
 **`fieldtest clean` prunes calibration runs.** A calibration run writes no
@@ -512,7 +545,7 @@ tracking" about a run whose judge it had recorded minutes earlier and that
 - Default judge is `claude-haiku-4-5`; all bundled model ids updated
 - `fieldtest validate` reports label coverage and projects judge calls before you spend them
 - `fieldtest score` refuses a set that resolves to no fixtures
-- Test suite: 130 → 868, in three tiers (`unit`, `integration`, opt-in `live`),
+- Test suite: 130 → 872, in three tiers (`unit`, `integration`, opt-in `live`),
   plus `scripts/verify_tiers.py`, which reintroduces five defects that shipped
   and checks each is still caught
 - Known, deferred to 0.3.1: `fieldtest clean` does not prune `-calibration.json`

@@ -15,7 +15,7 @@ Your runner takes a model name as an argument and writes outputs to the standard
 import sys
 from pathlib import Path
 
-MODEL = sys.argv[1] if len(sys.argv) > 1 else "gpt-4o"
+MODEL = sys.argv[1] if len(sys.argv) > 1 else "gpt-6-luna"
 
 for fixture_path in Path("evals/fixtures/golden").glob("*.yaml"):
     # ... load fixture, call your system with MODEL ...
@@ -28,7 +28,7 @@ for fixture_path in Path("evals/fixtures/golden").glob("*.yaml"):
 
 ```bash
 # Run with model A
-python evals/runner.py gpt-4o
+python evals/runner.py gpt-6-luna
 fieldtest score --set full
 # Results saved as run 2026-04-01T10-00-00-a1b2
 

@@ -4071,3 +4071,50 @@ def test_the_site_pins_no_exact_llm_derived_figure():
     assert not spreads, (
         f"the site pins an exact system spread, which drifts between sessions: "
         f"{spreads}")
+
+
+def test_a_judge_that_dropped_temperature_is_not_a_baseline_for_one_that_kept_it(
+        tmp_path, monkeypatch):
+    """
+    The judge block recorded the temperature asked for, so an unpinned run and a
+    pinned one shared a fingerprint and were compared as one instrument.
+    """
+    from fieldtest.config import parse_and_validate
+    from fieldtest.runner import score
+
+    class Unpinned(RecordingAdapter):
+        def call(self, *args, **kwargs):
+            return {**super().call(*args, **kwargs), "unsupported": ["temperature"]}
+
+    config_path = _project(tmp_path, evals_yaml=LLM_EVAL, runs=3)
+    results = config_path.parent / "results"
+
+    def run(adapter):
+        with patch("fieldtest.judges.llm.get_provider_adapter", return_value=adapter):
+            run_id, _ = score(config=parse_and_validate(config_path), config_path=config_path)
+        return run_id, json.loads((results / f"{run_id}-data.json").read_text())
+
+    unpinned_id, unpinned = run(Unpinned())
+    assert unpinned["judge"]["unsupported"] == ["temperature (anthropic)"]
+    html = (results / f"{unpinned_id}-report.html").read_text()
+    assert "ignored by provider: temperature (anthropic)" in html
+
+    pinned_id, pinned = run(RecordingAdapter())
+    assert "unsupported" not in pinned["judge"]
+    assert pinned["judge"]["fingerprint"] != unpinned["judge"]["fingerprint"]
+    assert pinned["delta"]["baseline_run_id"] is None
+    assert ("ignored by provider: temperature (anthropic) → none recorded"
+            in pinned["delta"]["no_baseline_reason"])
+
+    # Two runs under the same conditions still compare.
+    _, again = run(RecordingAdapter())
+    assert again["delta"]["baseline_run_id"] == pinned_id
+
+
+def test_a_judge_that_dropped_nothing_keeps_its_fingerprint():
+    """Upgrading must not discard the history of a judge that was pinned all along."""
+    from fieldtest.results.provenance import judge_fingerprint
+
+    block = {"provider": "anthropic", "model": "claude-haiku-4-5",
+             "temperature": 0.0, "seed": None, "overrides": {}, "blinded_evals": []}
+    assert judge_fingerprint(block) == "4f10569a"

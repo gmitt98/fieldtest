@@ -626,14 +626,14 @@ hr.divider {
       <a class="nav-link" href="#judge">Judge</a>
       <a class="nav-link" href="#philosophy">Philosophy</a>
     </div>
-    <span class="nav-pill">v0.3.1</span>
+    <span class="nav-pill">v0.3.2</span>
   </div>
 </nav>
 
 <!-- ── Hero ── -->
 <div class="hero">
   <div class="container">
-    <div class="hero-eyebrow">fieldtest v0.3.1 release</div>
+    <div class="hero-eyebrow">fieldtest v0.3.2 release</div>
     <h1>Eval practice,<br><span>not just eval tooling.</span></h1>
     <p class="hero-sub">
       Drop <code style="color:#7ec8e3;font-size:16px;">fieldtest</code> into any AI project. Write one config file.
@@ -677,9 +677,9 @@ hr.divider {
       <div class="terminal-body">
 <pre><span class="t-prompt">$</span> <span class="t-cmd">pip install fieldtest</span>
 <span class="t-dim">Collecting fieldtest</span>
-<span class="t-dim">  Downloading fieldtest-0.3.1-py3-none-any.whl</span>
+<span class="t-dim">  Downloading fieldtest-0.3.2-py3-none-any.whl</span>
 <span class="t-dim">Installing collected packages: fieldtest</span>
-<span class="t-green">Successfully installed fieldtest-0.3.1</span>
+<span class="t-green">Successfully installed fieldtest-0.3.2</span>
 
 <span class="t-prompt">$</span> <span class="t-cmd">fieldtest demo --example rag --offline</span>
 <span class="t-dim"># Eval Report</span>
@@ -1475,7 +1475,7 @@ Total reimbursable: <span class="t-red">$886.10</span></span></pre>
         <div class="of-icon">📌</div>
         <div class="of-body">
           <div class="of-name">Pinned by default</div>
-          <div class="of-desc">Judges run at temperature 0.0, not the provider default. Score the same outputs twice, get the same answer twice. If a model refuses the parameter, the run completes and the report header names it.</div>
+          <div class="of-desc">Judges are asked for temperature 0.0, not the provider default, which keeps the judge's own sampling noise out of your rates. Newer models refuse the parameter. When one does, the run completes, the report header names it, and the run is not compared automatically with a pinned one.</div>
         </div>
       </div>
       <div class="of-card">
@@ -1571,7 +1571,7 @@ Total reimbursable: <span class="t-red">$886.10</span></span></pre>
 <span class="cy">calibration:</span>
   <span class="cy">panel:</span>
     - { <span class="cy">provider:</span> <span class="cs">anthropic</span>, <span class="cy">model:</span> <span class="cs">claude-haiku-4-5</span> }
-    - { <span class="cy">provider:</span> <span class="cs">openai</span>, <span class="cy">model:</span> <span class="cs">gpt-5</span> }
+    - { <span class="cy">provider:</span> <span class="cs">openai</span>, <span class="cy">model:</span> <span class="cs">gpt-6-luna</span> }
     - { <span class="cy">provider:</span> <span class="cs">openai_compatible</span>, <span class="cy">model:</span> <span class="cs">meta-llama/llama-3.3-70b-instruct</span> }</pre>
       </div>
     </div>
@@ -1696,7 +1696,7 @@ Total reimbursable: <span class="t-red">$886.10</span></span></pre>
       </div>
       <div class="principle">
         <div class="p-key">The judge is an instrument too.</div>
-        <div class="p-val">Spread across runs has two sources: your system, and the model scoring it. fieldtest pins the judge at temperature 0, records which judge produced every run, and will not automatically compare runs scored by different ones. <strong>Set <code>judge_runs</code></strong> to measure how much of the spread is the judge.</div>
+        <div class="p-val">Spread across runs has two sources: your system, and the model scoring it. fieldtest pins the judge at temperature 0 where the model allows it, records which judge produced every run, and will not automatically compare runs scored by different ones. <strong>Set <code>judge_runs</code></strong> to measure how much of the spread is the judge.</div>
       </div>
       <div class="principle">
         <div class="p-key">Runner decoupled from scoring.</div>
@@ -1805,7 +1805,7 @@ Next steps:
       <a href="https://pypi.org/project/fieldtest/">PyPI</a>
       <a href="https://fieldtest.run">fieldtest.run</a>
     </div>
-    <div>v0.3.1 · MIT License · 2026</div>
+    <div>v0.3.2 · MIT License · 2026</div>
     <div style="margin-top: 6px; font-size: 12px; color: #555;">fieldtest is open source. Built for engineers, PM, and other builders who need measurement, not magic.</div>
   </div>
 </div>

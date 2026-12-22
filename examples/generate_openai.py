@@ -23,7 +23,7 @@ def call_system(inputs: dict) -> str:
     user_message = f"Input: {inputs}"  # Replace with your actual prompt construction
 
     response = client.chat.completions.create(
-        model="gpt-4o",  # YOUR system model — not the judge model
+        model="gpt-6-luna",  # YOUR system model — not the judge model
         messages=[{"role": "user", "content": user_message}],
     )
     return response.choices[0].message.content

@@ -204,7 +204,7 @@ def build_scored_judge_prompt(
 
 # Providers silently drop generation parameters they do not support (Anthropic
 # has no seed). Collecting the distinct set here — rather than tagging every
-# ResultRow — keeps it out of -data.json and lets the report state it once.
+# ResultRow — lets the report and the judge block each state it once.
 _unsupported_lock = threading.Lock()
 _unsupported_params: set[str] = set()
 
