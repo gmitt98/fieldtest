@@ -219,6 +219,48 @@ def test_live_pinned_temperature_is_accepted_or_reported():
     )
 
 
+@needs_anthropic
+def test_live_anthropic_verdict_survives_a_judge_that_thinks_first(monkeypatch):
+    """
+    Haiku 5.5 thinks by default and refuses temperature, so one call covers both
+    the thinking block ahead of the verdict and Anthropic's real refusal wording.
+
+    The model decides whether to think. The block types are recorded so that a
+    reply without thinking skips and says so, rather than passing as proof.
+    """
+    from anthropic.resources.messages import Messages
+
+    from fieldtest.providers.anthropic import AnthropicAdapter
+
+    block_types = []
+    create = Messages.create
+
+    def recording(self, **kwargs):
+        message = create(self, **kwargs)
+        block_types.extend(block.type for block in message.content)
+        return message
+
+    monkeypatch.setattr(Messages, "create", recording)
+
+    prompt = (
+        "A receipt lists 3 nights at $187.45, 4 dinners at $38.90 and a $212.60 "
+        "flight, less a 15% discount on the hotel only. The claimed total is "
+        "$846.13. Work out whether the claimed total is correct to the cent. "
+        'Then reply with only this JSON: {"answer": "Pass" or "Fail", '
+        '"reasoning": "<one sentence>"}'
+    )
+    r = AnthropicAdapter().call("claude-haiku-5-5", prompt, GEN, RETRY)
+
+    assert "error" not in r, r.get("error")
+    assert r["answer"] in ("Pass", "Fail"), r
+    assert "temperature" in r.get("unsupported", []), (
+        "claude-haiku-5-5 accepted temperature — it can be pinned after all, "
+        "and the README says it cannot"
+    )
+    if "thinking" not in block_types:
+        pytest.skip(f"replied without thinking ({block_types}); path not exercised")
+
+
 # ---------------------------------------------------------------------------
 # openai_compatible against a real endpoint (spec 11)
 #
