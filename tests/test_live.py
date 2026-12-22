@@ -114,9 +114,9 @@ def test_live_anthropic_returns_parseable_json():
 def test_live_openai_returns_parseable_json():
     from fieldtest.providers.openai import OpenAIAdapter
 
-    models = _openai_models(("gpt-4o-mini",))
+    models = _openai_models(("gpt-6-luna",))
     if not models:
-        pytest.skip("no gpt-4o-mini on this key")
+        pytest.skip("no gpt-6-luna on this key")
     r = OpenAIAdapter().call(models[0], PROMPT, GEN, RETRY)
     assert "error" not in r, r.get("error")
     assert r["answer"] == "Pass"
@@ -156,7 +156,9 @@ def test_live_unsupported_parameter_is_dropped_and_named():
     """
     from fieldtest.providers.openai import OpenAIAdapter
 
-    models = _openai_models(("o1", "o3", "o4", "gpt-5"))
+    # Named rather than "first match": as older models shut down, the first
+    # match drifted, and a failure did not say which model it had called.
+    models = _openai_models(("gpt-6-luna",))
     if not models:
         pytest.skip("no reasoning model on this key")
 
@@ -215,6 +217,48 @@ def test_live_pinned_temperature_is_accepted_or_reported():
         "claude-haiku-4-5 stopped accepting temperature — the default judge is "
         "no longer pinnable and defaults.model needs to move"
     )
+
+
+@needs_anthropic
+def test_live_anthropic_verdict_survives_a_judge_that_thinks_first(monkeypatch):
+    """
+    Haiku 5.5 thinks by default and refuses temperature, so one call covers both
+    the thinking block ahead of the verdict and Anthropic's real refusal wording.
+
+    The model decides whether to think. The block types are recorded so that a
+    reply without thinking skips and says so, rather than passing as proof.
+    """
+    from anthropic.resources.messages import Messages
+
+    from fieldtest.providers.anthropic import AnthropicAdapter
+
+    block_types = []
+    create = Messages.create
+
+    def recording(self, **kwargs):
+        message = create(self, **kwargs)
+        block_types.extend(block.type for block in message.content)
+        return message
+
+    monkeypatch.setattr(Messages, "create", recording)
+
+    prompt = (
+        "A receipt lists 3 nights at $187.45, 4 dinners at $38.90 and a $212.60 "
+        "flight, less a 15% discount on the hotel only. The claimed total is "
+        "$846.13. Work out whether the claimed total is correct to the cent. "
+        'Then reply with only this JSON: {"answer": "Pass" or "Fail", '
+        '"reasoning": "<one sentence>"}'
+    )
+    r = AnthropicAdapter().call("claude-haiku-5-5", prompt, GEN, RETRY)
+
+    assert "error" not in r, r.get("error")
+    assert r["answer"] in ("Pass", "Fail"), r
+    assert "temperature" in r.get("unsupported", []), (
+        "claude-haiku-5-5 accepted temperature — it can be pinned after all, "
+        "and the README says it cannot"
+    )
+    if "thinking" not in block_types:
+        pytest.skip(f"replied without thinking ({block_types}); path not exercised")
 
 
 # ---------------------------------------------------------------------------

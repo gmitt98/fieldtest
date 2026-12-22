@@ -67,6 +67,14 @@ REJECTIONS = [
         confirmed="2026-08-26",
         observed_live=True,
     ),
+    Rejection(
+        provider="openai",
+        param="temperature",
+        message="Error code: 400 - Model incompatible request argument supplied: temperature",
+        source="OpenAI API — scheduled live run, first model matching o1/o3/o4/gpt-5",
+        confirmed="2026-12-15",
+        observed_live=True,
+    ),
     # Gemini's `seed` rejection is deliberately absent. A live probe against
     # gemini-3.7-flash returned unsupported: ['seed'], which proves
     # rejects_parameter() matched something — but the message itself was never

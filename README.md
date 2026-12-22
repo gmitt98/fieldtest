@@ -147,7 +147,7 @@ Set the provider in your config:
 ```yaml
 defaults:
   provider: gemini                    # or anthropic, openai
-  model: gemini-3.7-flash
+  model: gemini-3.8-flash
 ```
 
 And the corresponding API key:
@@ -282,9 +282,10 @@ completes the run, and names it once in the report header rather than failing.
 
 The table is a starting point, not a contract — **support is per model, not per provider, and it
 changes on the provider's schedule.** Anthropic removed sampling parameters on `claude-sonnet-5`,
-`claude-opus-5`, `claude-fable-5` and `claude-opus-4-7`/`4-8`, which reject `temperature`
-outright; `claude-haiku-4-5` and the 4.6 family still accept it. Reasoning models from other
-providers are moving the same way.
+`claude-opus-5`, `claude-fable-5` and `claude-opus-4-7`/`4-8`, and `claude-haiku-5-5` rejects them
+too; `claude-haiku-4-5` and the 4.6 family still accept them, on API version `2023-06-01` only.
+fieldtest sends that version on every Anthropic call, whichever SDK you have installed. Reasoning
+models from other providers are moving the same way.
 
 So fieldtest does not keep a list. When any provider rejects a generation parameter by name, the
 adapter drops that parameter, retries, completes the run, and names it once in the report header:
@@ -294,8 +295,13 @@ adapter drops that parameter, retries, completes the run, and names it once in t
 ```
 
 A judge running without the parameters you asked for is **not pinned**. Treat its run-to-run
-variation as real rather than as system noise, and reach for `judge_runs` to measure it. **The default judge is `claude-haiku-4-5` precisely because it can be
-pinned.**
+variation as real rather than as system noise, and reach for `judge_runs` to measure it. A
+dropped parameter also changes the judge fingerprint, so a pinned run and an unpinned one are not
+compared automatically.
+
+**The default judge is `claude-haiku-4-5` precisely because it can be pinned.** Newer models are
+moving the other way, so expect pinning to become unavailable, and treat `judge_runs` and
+`calibrate` as the checks that will outlast it.
 
 Temperature 0.0 reduces run-to-run judge disagreement but does not eliminate it — no provider
 guarantees determinism. What is left is a property of the provider, not of your system.
@@ -311,8 +317,8 @@ calibration:
   panel:
     - { provider: anthropic, model: claude-haiku-4-5 }
     - { provider: anthropic, model: claude-sonnet-5 }
-    - { provider: openai,    model: gpt-5 }
-    - { provider: gemini,    model: gemini-3.7-flash }
+    - { provider: openai,    model: gpt-6-luna }
+    - { provider: gemini,    model: gemini-3.8-flash }
 ```
 
 ```bash
@@ -1408,7 +1414,7 @@ The fields most commonly used for CI gating:
   rather than `== false` if your gate may still meet an older file.
 - `dataset_version` is optional; absent in older runs.
 - `config` names the config file the run was scored from. A run is only auto-compared against another from the same config, since a different one measures different evals. Absent in runs written before 0.3.0.
-- `judge` records the instrument that produced the scores, with `fingerprint` a short stable hash over provider, model, temperature, seed, and per-eval overrides. Two runs that both consulted a judge are not compared automatically when their fingerprints differ. A project with no `llm` evals consults none, and records `"judged": false` with no provider or model — such a run stays comparable in either direction, so adding your first `llm` eval does not discard the history of the deterministic evals beside it. Absent in runs from before v0.3. An `endpoints` key (provider name → base URL) appears inside `judge` only when the judge reached a provider configured by endpoint; with the built-in providers it is absent.
+- `judge` records the instrument that produced the scores, with `fingerprint` a short stable hash over provider, model, temperature, seed, and per-eval overrides. Two runs that both consulted a judge are not compared automatically when their fingerprints differ. A project with no `llm` evals consults none, and records `"judged": false` with no provider or model — such a run stays comparable in either direction, so adding your first `llm` eval does not discard the history of the deterministic evals beside it. Absent in runs from before v0.3. An `endpoints` key (provider name → base URL) appears inside `judge` only when the judge reached a provider configured by endpoint; with the built-in providers it is absent. An `unsupported` key lists the parameters the provider refused during the run, for example `["temperature (anthropic)"]`, and counts toward the fingerprint; it is absent when nothing was refused, and in runs written before 0.3.2, which did not record it.
 - `schema_version` is `2`. Runs written before v0.3 have no such key; treat a missing key as `1`.
 
 **Gating on a point estimate at `runs: 5` is gating on noise.** One flipped judgment moves `failure_rate` by 0.2 on its own. `failure_rate_ci[0]` is the conservative alternative — the rate the sample can actually support:

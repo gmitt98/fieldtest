@@ -73,6 +73,7 @@ def write_results(
     # Build all content before writing — fail fast before any file is created
     json_content        = _build_json(
         rows, summary, delta, config, run_id, set_name, partial, partial_details,
+        unsupported_params,
     )
 
     # Raw rows are what -data.json and -data.csv carry; the human-facing views
@@ -108,6 +109,7 @@ def _build_json(
     set_name: str,
     partial: bool = False,
     partial_details: Optional[list[str]] = None,
+    unsupported_params: Optional[list[str]] = None,
 ) -> str:
     """Serialize result data to JSON string."""
     fixture_ids = {r.fixture_id for r in rows if not r.skipped}
@@ -131,7 +133,7 @@ def _build_json(
         "set":             set_name,
         "dataset_version": dataset_version,
         "config":          config_identity(config),
-        "judge":           build_judge_block(config),
+        "judge":           build_judge_block(config, unsupported_params),
         "fixture_count":   len(fixture_ids),
         "runs":            runs,
         "judge_runs":      judge_runs,

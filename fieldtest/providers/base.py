@@ -105,6 +105,8 @@ _REJECTION_MARKERS = (
     "not permitted",
     "cannot be used",
     "does not support",
+    # OpenAI: "Model incompatible request argument supplied: temperature".
+    "incompatible request argument",
     # A client library that has dropped the parameter from its own signature is
     # refusing it too, just earlier and with a TypeError instead of a 400.
     # anthropic 1.2.0 removed `temperature` from messages.create(), so without

@@ -138,6 +138,8 @@ def _build_html(run_data: dict, config) -> str:
             bits.append(f"judged {judge_runs}× each")
         if judge.get("fingerprint"):
             bits.append(judge["fingerprint"])
+        if judge.get("unsupported"):
+            bits.append("ignored by provider: " + ", ".join(judge["unsupported"]))
         judge_meta = (
             '<div class="meta">Judge: <span>' + _esc_py(" · ".join(bits)) + "</span></div>"
         )

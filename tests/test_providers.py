@@ -2169,3 +2169,110 @@ def test_changelog_documents_the_clean_data_loss_fixes():
         "CHANGELOG should say clean now refuses to run outside a "
         "fieldtest project"
     )
+
+
+# ---------------------------------------------------------------------------
+# The API version, on the wire
+# ---------------------------------------------------------------------------
+
+def test_anthropic_judge_keeps_temperature_whichever_sdk_is_installed(monkeypatch):
+    """
+    The real SDK against a local server that behaves like the API: temperature
+    is refused on any version but 2023-06-01. anthropic 2.x sends a newer one by
+    default, so the default judge ran unpinned while every mocked test passed.
+    Only the bytes on the wire can show which version was sent.
+    """
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from fieldtest.providers.anthropic import AnthropicAdapter
+    from fieldtest.providers.base import JudgeGenerationConfig, RetryPolicy
+
+    seen = []
+
+    class Api(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            version = self.headers.get("anthropic-version")
+            seen.append((version, body.get("temperature")))
+            if version != "2023-06-01" and "temperature" in body:
+                status, reply = 400, {"type": "error", "error": {
+                    "type": "invalid_request_error",
+                    "message": "temperature: not supported"}}
+            else:
+                status, reply = 200, {
+                    "id": "msg_1", "type": "message", "role": "assistant",
+                    "model": body["model"], "stop_reason": "end_turn",
+                    "stop_sequence": None,
+                    "content": [{"type": "text",
+                                 "text": '{"answer": "Pass", "reasoning": "ok"}'}],
+                    "usage": {"input_tokens": 1, "output_tokens": 1}}
+            data = json.dumps(reply).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = HTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        result = AnthropicAdapter().call(
+            "claude-haiku-4-5", "p", JudgeGenerationConfig(), RetryPolicy(max_attempts=0))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert result == {"answer": "Pass", "reasoning": "ok"}, result
+    assert seen == [("2023-06-01", 0.0)], seen
+
+
+# ---------------------------------------------------------------------------
+# Replies that do not start with text
+# ---------------------------------------------------------------------------
+
+def _anthropic_reply(monkeypatch, content: list, stop_reason: str) -> dict:
+    """Drive the adapter with the SDK's real response types, not a mock of them."""
+    from unittest.mock import patch
+
+    from anthropic.types import Message
+
+    from fieldtest.providers.anthropic import AnthropicAdapter
+    from fieldtest.providers.base import JudgeGenerationConfig, RetryPolicy
+
+    # construct, as the SDK does with a real response: an SDK older than thinking
+    # blocks still returns them, it only has no type to validate them against.
+    message = Message.construct(**{
+        "id": "msg_1", "type": "message", "role": "assistant",
+        "model": "claude-haiku-5-5", "content": content,
+        "stop_reason": stop_reason, "stop_sequence": None,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    })
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    with patch("anthropic.Anthropic") as client:
+        client.return_value.messages.create.return_value = message
+        return AnthropicAdapter().call(
+            "claude-haiku-5-5", "p", JudgeGenerationConfig(), RetryPolicy(max_attempts=0))
+
+
+THINKING = {"type": "thinking", "thinking": '{"answer": "Fail"}', "signature": "s"}
+
+
+def test_anthropic_verdict_is_read_past_a_thinking_block(monkeypatch):
+    """The verdict comes from the text, never from what the model thought first."""
+    result = _anthropic_reply(monkeypatch, [
+        THINKING, {"type": "text", "text": '{"answer": "Pass", "reasoning": "ok"}'},
+    ], "end_turn")
+    assert result == {"answer": "Pass", "reasoning": "ok"}
+
+
+def test_anthropic_reply_with_only_thinking_names_the_stop_reason(monkeypatch):
+    result = _anthropic_reply(monkeypatch, [THINKING], "max_tokens")
+    assert "no text" in result["error"] and "max_tokens" in result["error"]

@@ -29,6 +29,14 @@ RELOCATE_TO_EXTRA_BODY = {
 }
 
 
+# Sent on every request rather than left to the SDK. Each SDK major sends the API
+# version current at its release, so the installed SDK was choosing part of the
+# instrument: anthropic 2.x sends 2026-10-21, which answers 400 to temperature on
+# every model, and the default judge ran unpinned wherever 2.x was installed.
+# 2023-06-01 still honours temperature on the models that accept one.
+API_VERSION = "2023-06-01"
+
+
 class AnthropicAdapter(ProviderAdapter):
     def call(
         self,
@@ -80,6 +88,7 @@ class AnthropicAdapter(ProviderAdapter):
             "max_tokens": gen.max_tokens,
             "temperature": gen.temperature,
             "messages": [{"role": "user", "content": prompt}],
+            "extra_headers": {"anthropic-version": API_VERSION},
         }
 
         def _once() -> dict:
@@ -87,7 +96,21 @@ class AnthropicAdapter(ProviderAdapter):
                 lambda k: client.messages.create(**k), kwargs, unsupported,
                 relocate=RELOCATE_TO_EXTRA_BODY,
             )
-            content = message.content[0].text.strip()
+            # Not content[0]: a model that thinks by default puts a thinking
+            # block first, and that block has no text attribute.
+            content = "\n".join(
+                block.text for block in message.content
+                if isinstance(getattr(block, "text", None), str)
+            ).strip()
+            if not content:
+                # Thinking counts against max_tokens, so it can use the whole
+                # budget before the verdict is written.
+                return {
+                    "error": (
+                        f"Judge returned no text (stop_reason: "
+                        f"{message.stop_reason}, max_tokens: {gen.max_tokens})"
+                    )
+                }
             try:
                 parsed = _parse_last_json_object(content)
             except json.JSONDecodeError as e:
