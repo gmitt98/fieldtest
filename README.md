@@ -498,7 +498,11 @@ Templates include all required sections with realistic evals already written —
 
 ### 2. Fill out config.yaml
 
-The config walks you through the reasoning in order. Here's a complete example for a resume tailoring assistant:
+The config walks you through the reasoning in order. New configs use `schema_version: 2`. Configs with
+`schema_version: 1` load and score exactly the same way, and will keep working: there is no plan to
+remove them, and you never need to migrate one.
+
+Here's a complete example for a resume tailoring assistant:
 
 ```yaml
 # evals/config.yaml

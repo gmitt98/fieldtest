@@ -43,9 +43,11 @@ additive fields on version 2 rather than waiting, since the boundary had already
 of `-data.json` in CI already depend on the documented shape, and the README publishes that
 shape as a gating contract.
 
-`parse_and_validate()` accepts `schema_version: 1` configs unchanged for one minor release,
+`parse_and_validate()` accepts `schema_version: 1` configs unchanged, with no planned end,
 defaulting all v2 fields to values that reproduce v1 behavior exactly. See each spec's
-compatibility section.
+compatibility section. This first said "for one minor release". No code branches on the config's
+version, so keeping version 1 costs one entry in a list, and dropping it would break configs for
+nothing.
 
 ## Added after the fact
 
