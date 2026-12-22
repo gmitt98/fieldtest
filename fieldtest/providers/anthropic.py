@@ -96,7 +96,21 @@ class AnthropicAdapter(ProviderAdapter):
                 lambda k: client.messages.create(**k), kwargs, unsupported,
                 relocate=RELOCATE_TO_EXTRA_BODY,
             )
-            content = message.content[0].text.strip()
+            # Not content[0]: a model that thinks by default puts a thinking
+            # block first, and that block has no text attribute.
+            content = "\n".join(
+                block.text for block in message.content
+                if isinstance(getattr(block, "text", None), str)
+            ).strip()
+            if not content:
+                # Thinking counts against max_tokens, so it can use the whole
+                # budget before the verdict is written.
+                return {
+                    "error": (
+                        f"Judge returned no text (stop_reason: "
+                        f"{message.stop_reason}, max_tokens: {gen.max_tokens})"
+                    )
+                }
             try:
                 parsed = _parse_last_json_object(content)
             except json.JSONDecodeError as e:

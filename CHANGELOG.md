@@ -29,6 +29,12 @@ keeps its fingerprint.
 supplied: temperature" failed every judge call instead of dropping the
 parameter.
 
+**Claude judges that think first no longer error.** The adapter read only the
+first block of a reply. Models that think by default, such as
+`claude-haiku-5-5`, can put a thinking block there, and every such call failed
+with `'ThinkingBlock' object has no attribute 'text'`. A reply with no text at
+all is now an error that names the stop reason.
+
 **Model names.** Docs, the `init` template and examples no longer name `gpt-5`,
 `gpt-4o` or `gemini-3.7-flash`, which are shut down, shutting down, or answered
 by a newer model.
@@ -545,7 +551,7 @@ tracking" about a run whose judge it had recorded minutes earlier and that
 - Default judge is `claude-haiku-4-5`; all bundled model ids updated
 - `fieldtest validate` reports label coverage and projects judge calls before you spend them
 - `fieldtest score` refuses a set that resolves to no fixtures
-- Test suite: 130 → 872, in three tiers (`unit`, `integration`, opt-in `live`),
+- Test suite: 130 → 874, in three tiers (`unit`, `integration`, opt-in `live`),
   plus `scripts/verify_tiers.py`, which reintroduces five defects that shipped
   and checks each is still caught
 - Known, deferred to 0.3.1: `fieldtest clean` does not prune `-calibration.json`
