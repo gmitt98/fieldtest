@@ -77,10 +77,18 @@ def test_schema_version_2_accepted(tmp_path):
 
 
 def test_v1_config_still_accepted(tmp_path):
-    """v1 configs load unchanged for one minor release, with v2 defaults filled in."""
-    cfg = parse_and_validate(_write_config(tmp_path, MINIMAL_VALID))
-    assert cfg.schema_version == 1
-    assert cfg.defaults.confidence_level == 0.95
+    """
+    The README promises v1 configs load, and mean the same, with no end date.
+    Both halves: a version still accepted but read differently breaks the
+    promise just as surely.
+    """
+    v1 = parse_and_validate(_write_config(tmp_path, MINIMAL_VALID))
+    assert v1.schema_version == 1
+
+    v2 = parse_and_validate(_write_config(
+        tmp_path, MINIMAL_VALID.replace("schema_version: 1", "schema_version: 2")))
+    assert v1.model_dump(exclude={"schema_version"}) == v2.model_dump(exclude={"schema_version"})
+    assert v1.defaults.confidence_level == 0.95
 
 
 def test_eval_tag_invalid(tmp_path):

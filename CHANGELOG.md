@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**`schema_version: 1` configs are supported with no planned end.** 0.3.0 said
+one minor release. Nothing in fieldtest treats the two versions differently, so
+there is nothing to gain by dropping it. You do not need to migrate. The bundled
+demos now use version 2, like everything else fieldtest generates.
+
 ## 0.4.0
 
 fieldtest cannot stop a judge from changing. This release makes it say so in

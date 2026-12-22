@@ -373,6 +373,8 @@ class Config(BaseModel):
     def observed(self) -> JudgeObservations:
         return self._observed
 
+    # 1 stays. The README promises it with no end date, and nothing here reads
+    # the difference, so removing it would break configs and simplify nothing.
     schema_version: Literal[1, 2]
     system:         SystemConfig
     use_cases:      list[UseCase]

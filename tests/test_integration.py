@@ -3920,10 +3920,11 @@ def test_docs_do_not_teach_a_schema_version_the_tool_never_writes():
         int(m.group(1))
         for p in list((root / "fieldtest" / "templates").glob("*.yaml"))
              + list((root / "fieldtest" / "datasets").glob("*/config.yaml"))
+             + list((root / "fieldtest" / "demo").glob("*/config.yaml"))
         for m in [re.search(r"^schema_version:\s*(\d+)", p.read_text(), re.M)]
         if m
     }
-    assert generated, "found no generated config to compare against"
+    assert len(generated) == 1, f"bundled configs disagree on a version: {generated}"
 
     docs = [root / "README.md"] + sorted((root / "docs").glob("*.md"))
     stale = []
