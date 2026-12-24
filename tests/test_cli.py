@@ -3419,6 +3419,21 @@ def test_history_names_a_result_file_it_could_not_read(tmp_path, monkeypatch):
     assert "2026-01-02T00-00-00-bad-data.json" in result.output
 
 
+def _write_older_baseline(results, text):
+    """
+    baseA-data.json, dated before anything else the test writes.
+
+    `diff` takes the newest file by mtime and breaks a tie on the name. Two
+    files written back to back can share an mtime, and "baseA" sorts above
+    "2026-...", so the baseline was sometimes read as the current run.
+    """
+    import os
+
+    path = results / "baseA-data.json"
+    path.write_text(text)
+    os.utime(path, (1000, 1000))
+
+
 def test_diff_says_a_baseline_is_unreadable_rather_than_old(tmp_path, monkeypatch):
     """
     Swallowing the parse error left baseline_data empty, and diff then asserted
@@ -3430,7 +3445,7 @@ def test_diff_says_a_baseline_is_unreadable_rather_than_old(tmp_path, monkeypatc
     results = evals / "results"
     results.mkdir(exist_ok=True)
     judge = {"provider": "anthropic", "model": "m", "fingerprint": "aaaa1111"}
-    (results / "baseA-data.json").write_text('{"run_id": "baseA", "sum')
+    _write_older_baseline(results, '{"run_id": "baseA", "sum')
     (results / "2026-01-02T00-00-00-cur-data.json").write_text(json.dumps({
         "run_id": "2026-01-02T00-00-00-cur", "set": "full", "judge": judge,
         "fixture_count": 1, "runs": 1, "summary": {},
@@ -3723,7 +3738,7 @@ def test_diff_does_not_call_every_eval_new_when_the_baseline_is_unreadable(tmp_p
     evals = _setup_project(tmp_path)
     results = evals / "results"
     results.mkdir(exist_ok=True)
-    (results / "baseA-data.json").write_text('{"run_id": "baseA", "sum')
+    _write_older_baseline(results, '{"run_id": "baseA", "sum')
     (results / "2026-01-02T00-00-00-cur-data.json").write_text(json.dumps({
         "run_id": "2026-01-02T00-00-00-cur", "set": "full",
         "judge": {"provider": "a", "model": "m", "fingerprint": "aaaa1111"},
